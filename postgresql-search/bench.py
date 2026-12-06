@@ -152,6 +152,45 @@ def build_only_benchmark(psql, args):
     return results
 
 
+def work_mem_benchmark(psql, args):
+    psql((ROOT / "setup.sql").read_text(), "-v", f"rows={args.rows}")
+    cases = [
+        case for case in queries("bench_ordered", args.rows)
+        if (case[0], case[1]) in {("fts_phrase", '"query planner"'), ("fts_rank", "quartz")}
+    ]
+    reference = {workload: fingerprint(psql, workload, sql) for workload, _, sql, _ in cases}
+    samples, plans = [], []
+    for round_number in range(1, args.rounds + 1):
+        for index in round_order(("none", "gin_fts"), args.seed, round_number):
+            if index == "gin_fts":
+                build_index(psql, "bench_ordered", index)
+            trials = [(memory, case) for memory in (4, 64) for case in cases]
+            for memory, (workload, parameter, sql, _) in round_order(trials, args.seed + 200, round_number):
+                def session(statement):
+                    return psql(f"SET work_mem = '{memory}MB';\n{statement}")
+
+                if fingerprint(session, workload, sql) != reference[workload]:
+                    raise RuntimeError(f"Result changed for {index}/{memory}/{workload}")
+                reports = measure(session, sql, args.repeats, args.warmups)
+                group = dict(round=round_number, index=index, work_mem_mib=memory, workload=workload,
+                             parameter=parameter)
+                plans.append(dict(**group, sql=sql, plan=reports[-1]))
+                for number, report in enumerate(reports, 1):
+                    def bitmap_counts(plan):
+                        yield (plan.get("Exact Heap Blocks", 0), plan.get("Lossy Heap Blocks", 0),
+                               plan.get("Rows Removed by Index Recheck", 0))
+                        for child in plan.get("Plans", []):
+                            yield from bitmap_counts(child)
+
+                    exact, lossy, rechecks = map(sum, zip(*bitmap_counts(report["Plan"])))
+                    samples.append(dict(**group, sample=number, ms=report["Execution Time"],
+                                        exact_blocks=exact, lossy_blocks=lossy, removed_by_recheck=rechecks))
+            if index == "gin_fts":
+                psql("DROP INDEX trial_idx;")
+    save_csv(args.output / "samples.csv", samples)
+    (args.output / "plans.json").write_text(json.dumps(plans, indent=2) + "\n")
+
+
 def benchmark(psql, args):
     psql((ROOT / "setup.sql").read_text(), "-v", f"rows={args.rows}")
     results = {}
@@ -330,11 +369,14 @@ def main():
     parser.add_argument("--seed", type=int, default=186)
     parser.add_argument("--build-only", action="store_true", help="measure standalone creation of all candidate indexes")
     parser.add_argument("--fts-only", action="store_true", help="run keyword, phrase and rank workloads only")
+    parser.add_argument("--work-mem-control", action="store_true", help="compare 4 and 64 MiB for common phrase and rank queries")
     parser.add_argument("--writes", action="store_true", help="also measure batch inserts and updates")
     parser.add_argument("--output", type=Path, default=Path("search-results"))
     args = parser.parse_args()
     if args.rows < 100 or args.repeats < 1 or args.rounds < 1 or args.warmups < 0:
         parser.error("require rows >= 100, repeats >= 1, rounds >= 1 and warmups >= 0")
+    if args.work_mem_control and (args.build_only or args.fts_only or args.writes):
+        parser.error("--work-mem-control is a standalone benchmark")
     if args.build_only and (args.fts_only or args.writes):
         parser.error("--build-only cannot be combined with --fts-only or --writes")
     if not shutil.which("docker"):
@@ -382,7 +424,11 @@ def main():
             rows=args.rows, repeats=args.repeats, rounds=args.rounds, warmups=args.warmups, seed=args.seed, fts_only=args.fts_only,
         )
         metadata["build_only"] = args.build_only
+        metadata["work_mem_control"] = args.work_mem_control
         (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        if args.work_mem_control:
+            work_mem_benchmark(psql, args)
+            return
         if args.build_only:
             save_csv(args.output / "builds.csv", build_only_benchmark(psql, args))
             print(f"Wrote build results to {args.output}")

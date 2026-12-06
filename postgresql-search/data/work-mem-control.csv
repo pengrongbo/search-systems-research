@@ -1,0 +1,9 @@
+workload,index,work_mem_mib,samples,p50_ms,lossy_blocks,removed_by_recheck
+fts_phrase,gin_fts,4,60,186.948,33025.0,493372.0
+fts_phrase,gin_fts,64,60,159.452,0.0,200000.0
+fts_phrase,none,4,60,107.3335,0.0,0.0
+fts_phrase,none,64,60,119.845,0.0,0.0
+fts_rank,gin_fts,4,60,157.6365,12029.0,132570.0
+fts_rank,gin_fts,64,60,141.9775,0.0,0.0
+fts_rank,none,4,60,101.32,0.0,0.0
+fts_rank,none,64,60,100.8805,0.0,0.0

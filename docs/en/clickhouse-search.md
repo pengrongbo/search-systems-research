@@ -24,6 +24,22 @@ python3 clickhouse-search/bench.py --version 26.11.11.13 --rows 1000000 \
 
 The Docker container uses two CPUs and 4 GiB of memory, and queries run with `max_threads=2`. Each benchmark table is consolidated into one active part, with fixed row-based granules and adaptive byte sizing disabled.
 
+## Performance and Index Recommendations
+
+One million synthetic rows with 8,192-row granules. Each row compares identical SQL using server-side p50 in ms. The baseline keeps the MergeTree sparse primary index. The phrase row comes from the separate native `hasPhrase` experiment. See the examples below for DDL and queries.
+
+| Scenario and test input | No secondary index | Measured candidates | Recommendation |
+|---|---:|---|---|
+| Exact SKU `SKU-42` | 3.05 | `bloom_filter` 0.94 · word `text` 0.71 | Start with `bloom_filter` for lower build cost. |
+| Field prefix `LIKE 'postgresrare%'` | 7.21 | `ngrambf_v1` 7.03 · word `text` 5.69 · trigram `text` 6.60 | Measure match placement and reads. These latency differences are small. |
+| Token prefix `needle` | 11.86 | `ngrambf_v1` 12.06 · word `text` 31.94 · trigram `text` 12.14 | Start without a secondary index for this case. |
+| Substring `LIKE '%needleone%'` | 4.78 | `ngrambf_v1` 4.95 · word `text` 22.64 · trigram `text` 4.65 | Compare trigram Bloom and `text` for size and pruning. |
+| Short substring `LIKE '%pg%'` | 5.15 | `ngrambf_v1` 6.04 · word `text` 5.29 · trigram `text` 5.25 | Start without a secondary index here. Trigrams cannot narrow this pattern. |
+| Rare token `amethyst` | 14.02 | `tokenbf_v1` 11.90 · word `text` 2.90 | Start with word `text` for ID-only queries. |
+| Common token `quartz` | 20.22 | `tokenbf_v1` 16.71 · word `text` 2.51 | Start with word `text` for ID-only queries. |
+| Native phrase `hasPhrase(body, 'query planner')` | 51.65 | `text` without positions 52.71 · with positions 2.94 | Compare experimental positions for frequent phrases, including write and storage costs. |
+| One-minute time window | 1.25 | `minmax` 0.86 | Evaluate `minmax` when physical ordering correlates with time. |
+
 ## Indexes and query examples
 
 The baseline has no secondary skipping indexes and retains the MergeTree sparse primary index on ID. Use only one candidate on a given table at a time. `MATERIALIZE INDEX` builds the index for existing data. Remove the candidate before testing another on that table. The deprecated token and n-gram Bloom indexes provide upgrade comparators. [ClickHouse native text index and Bloom alternatives](https://clickhouse.com/blog/clickhouse-full-text-search-object-storage)
@@ -178,6 +194,23 @@ One million rows, 8,192 table rows per granule. Each cell shows **p50 / p95 in m
 
 For `amethyst`, word `text` and token Bloom both recorded 811,584 rows read. Word `text` read **7.3 MB** versus **245.3 MB** with Bloom, and reduced p50 from **11.90 to 2.90 ms**. The plan shows a text-index-generated token filter and projects only `id`. Phrase verification still needs the body text and should be evaluated separately.
 
+### Returning the Body Column
+
+On the same one-million-row synthetic corpus, each query keeps the same `hasToken` predicate and compares `SELECT id` with `SELECT id, body`. Each cell shows server-side p50 in ms across 60 retained samples. Output is suppressed with `FORMAT Null`, so network transfer and client decoding are outside the measurement.
+
+| Token | Projection | No secondary index | Token Bloom | Word `text` |
+|---|---|---:|---:|---:|
+| `amethyst` | `id` | 14.20 | 12.50 | 2.06 |
+| `amethyst` | `id, body` | 13.78 | 11.99 | 11.44 |
+| `quartz` | `id` | 16.09 | 17.27 | 2.68 |
+| `quartz` | `id, body` | 18.17 | 18.55 | 10.94 |
+
+Requesting the body reduced the advantage of word `text` for both terms. For `amethyst`, its p50 rose from 2.06 to 11.44 ms and reported bytes read rose from 7.30 MB to 161.21 MB. For `quartz`, the index still helped, with p50 of 10.94 ms versus 18.17 ms without a secondary index. Use the projection your application actually sends. [Summary CSV](../../clickhouse-search/data/26.11.11.13/body-projection.csv) · [Raw samples and plans](../../clickhouse-search/data/26.11.11.13/body-projection-runs.zip)
+
+```sh
+python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity body --output search-results/ch-body-projection
+```
+
 ### Build Costs
 
 These are medians of three builds at one million rows and 8,192 rows per granule. Wall time includes index declaration, synchronous materialization, the client, and mutation wait. Size includes any packed skip-index file and the text index's physical files.
@@ -226,6 +259,8 @@ Close p50 results are descriptive. This run does not establish statistical signi
 
 ### Native Phrase Search and the Cost of Positions
 
+The two phrase tables use different predicates. The main matrix uses `hasToken` plus `hasSubstr(splitByNonAlpha(...))` and its no-secondary-index `query planner` p50 was 142.09 ms. The table below uses `hasPhrase` throughout and its corresponding baseline was 51.65 ms. Compare indexes within each table. The unpositioned `text` result for native `query planner` had a p95 of 104.32 ms versus a p50 of 52.71 ms.
+
 For older results that explicitly check token adjacency in the body, use the corresponding table above. Those timings do not describe the position-enabled query.
 Run the same SQL `hasPhrase(body, ...)` in all three groups: no secondary index, `text` without positions, and `text` with experimental `support_phrase_search=1`. The position-enabled plan generates an index filter for `hasPhrase`.
 
@@ -257,7 +292,8 @@ python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity phrase \
 
 ### Index Selection
 
-- **Body token search:** start with native word `text` for frequent term filters. In this corpus, build time was about the same as `tokenbf_v1`, and word `text` used more disk space. For frequent adjacent phrases, test the position-enabled index with `hasPhrase`. On English Wikipedia the common phrase fell from 175.36 ms to 0.70 ms, while a 1,000-article insert rose from 72.35 ms to 170.93 ms. Measure ranking separately. [Real-corpus measurements](wikipedia-follow-up.md)
+- **Body token search.** Start with native word `text` for frequent term filters that return only IDs. Benchmark the actual projection when returning the body. Skipping gains depend on how many granules contain matches. Compare `tokenbf_v1` when storage and insert cost matter, and check granule pruning on representative queries.
+- **Adjacent phrases in body text.** For frequent native `hasPhrase` queries on ClickHouse 26.11.11.13, compare `text` with experimental `support_phrase_search`, unpositioned `text`, and Bloom. On 456,867 English Wikipedia articles, repeated common-phrase p50 was **18 ms**, **3,971 ms**, and **4,473 ms**, respectively, versus **4,057 ms** with no secondary index. In the separate 20,000-article cost test, the position-enabled index used **28.18 MiB** versus **8.33 MiB** for unpositioned `text`. Median insertion time per 1,000 articles rose from **72 ms** with no secondary index to **171 ms** with positions. Enable positions when phrase-query savings justify the extra storage and write cost. Evaluate relevance ranking separately. [Real-corpus results](wikipedia-follow-up.md)
 - **Title patterns:** match the tokenizer to the predicate. The anchored `postgresrare%` query showed a small p50 decrease with word `text` in this setup. The same index was much slower for `%needleone%`. Trigram `text` brought little p50 improvement over an unindexed scan for that substring at this layout, and its index was much larger than n-gram Bloom. In 12 paired rounds, the trigram `text` to n-gram Bloom p50 ratio was 0.845 for this prefix and 0.929 for this substring. Include index size and match distribution when selecting an index. [Paired comparison](wikipedia-follow-up.md)
 - **SKU equality:** start with `bloom_filter` for low build cost and size. Word `text` reads fewer rows and can help a tight point-lookup latency target. In this run it took 512.74 ms to build versus 86.30 ms for Bloom.
 - **Time windows:** use `minmax` when physical ordering correlates with the timestamp. The one-minute query read 8,192 rows versus one million in the baseline.

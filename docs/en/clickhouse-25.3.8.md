@@ -165,7 +165,16 @@ Expanded rerun on one million rows at 8,192 rows per granule. Each cell shows **
 
 A dash means that combination was not part of this comparison. Both experimental full-text variants rejected a direct index on `created_at DateTime('UTC')` at creation. The Bloom equality comparator is also outside the time-range workload. [Captured DateTime errors](../../clickhouse-search/data/expanded-full-text-runs.zip)
 
-### Index Build Costs
+#At a 1,024-row granule, each indexed result below read 101,952 rows for 100 matches. This is the existing 25.3.8.23 run with rows ordered by ID. The clustered follow-up was measured on 26.11.11.13. [Legacy measurements](../../clickhouse-search/data/query-comparison.csv) · [Clustered follow-up](clickhouse-search.md)
+
+| Query and candidate | Zero secondary indexes p50 / p95 (ms) | Candidate p50 / p95 (ms) |
+|---|---:|---:|
+| `postgresrare%` · `ngrambf_v1` | 9.45 / 11.62 | 7.10 / 7.45 |
+| `%needleone%` · `ngrambf_v1` | 9.62 / 11.93 | 7.09 / 8.48 |
+| `amethyst` · `tokenbf_v1` | 33.30 / 41.95 | 11.26 / 12.08 |
+| `amethyst` · `full_text` | 33.30 / 41.95 | 10.57 / 11.54 |
+
+## Index Build Costs
 
 Each row shows the median of three builds on the same million-row table. Time includes `ADD INDEX`, synchronous `MATERIALIZE INDEX`, client overhead, and mutation wait. Size sums the physical index file lengths, including full-text dictionaries and postings. The zero-secondary-index baseline has zero secondary-index build time and bytes.
 
@@ -186,7 +195,7 @@ Each row shows the median of three builds on the same million-row table. Time in
 | Workload | Recommendation from this corpus |
 |---|---|
 | Exact SKU lookups | Start with `bloom_filter` when build time and space matter. For `SKU-42` it read 25,152 rows versus 8,192 with `full_text(0)`. The latter improved p50 from 0.87 to 0.62 ms and cost 459 ms to build versus 80 ms, with about 3.2 times the storage. Test the trade-off for a read-heavy workload with a tight lookup latency target. |
-| Selective title prefix or substring | Start with `ngrambf_v1`. For the rare prefix and substring, it and `full_text(3)` both read 811,584 rows. The n-gram full-text index had a slightly lower p50, but the rare substring p95 rose from 9.94 to 14.00 ms and index files grew from 125,067 to 3,689,835 bytes. The title `full_text(0)` group read the entire table. |
+| Selective title prefix or substring | Compare `ngrambf_v1` for lower index storage. For the rare prefix and substring, it and `full_text(3)` both read 811,584 rows. The n-gram full-text index had a slightly lower p50, but the rare substring p95 rose from 9.94 to 14.00 ms and index files grew from 125,067 to 3,689,835 bytes. The title `full_text(0)` group read the entire table. |
 | Short substrings or broad token prefixes | Keep the sequential-read baseline in the comparison. For `%pg%` and the `needle` token prefix every tested title index read all one million rows. |
 | Selective body terms and adjacent phrases | Start with `tokenbf_v1` for selective token filtering. In the rare `amethyst` case, both body indexes read 811,584 rows and p50 was about 26 ms. The token Bloom filter was smaller and faster to build. Both read 101,952 rows at a 1,024-row granule in the earlier sensitivity run. For the common token and phrase, both read the full table. Evaluate match distribution as well as match count. |
 | Time windows on timestamp-correlated data | Use `minmax` when the time column follows the physical order, as it does here. It read 8,192 rows for the one-minute window and took about 49 ms to build. |

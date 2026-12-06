@@ -186,10 +186,19 @@ WHERE created_at >= toDateTime('2020-01-01 00:00:00', 'UTC')
 | 负载 | 根据本次语料给出的建议 |
 |---|---|
 | SKU 精确查找 | 优先考虑普通 `bloom_filter`。查 `SKU-42` 时它读 25,152 行，`full_text(0)` 则读 8,192 行。后者把 p50 从 0.87 ms 降到 0.62 ms，但建索引从 80 ms 增到 459 ms，空间约为 3.2 倍。读多、且对点查延迟有严格要求时，再实测权衡。 |
-| 命中较少的标题前缀或子串 | 优先考虑 `ngrambf_v1`。罕见前缀和子串下，它和 `full_text(3)` 都读了 811,584 行。`full_text(3)` 的 p50 略低，但罕见子串 p95 从 9.94 ms 增到 14.00 ms，索引从 125,067 增到 3,689,835 字节。标题 `full_text(0)` 组读取了整张表。 |
+| 命中较少的标题前缀或子串 | 索引空间优先时比较 `ngrambf_v1`。罕见前缀和子串下，它和 `full_text(3)` 都读了 811,584 行。`full_text(3)` 的 p50 略低，但罕见子串 p95 从 9.94 ms 增到 14.00 ms，索引从 125,067 增到 3,689,835 字节。标题 `full_text(0)` 组读取了整张表。 |
 | 很短的子串或命中很多行的词元前缀 | 保留无二级索引对照。`%pg%` 和 `needle` 词元前缀的所有标题索引组都读了 100 万行。 |
 | 命中较少的正文词元及相邻短语 | 先测 `tokenbf_v1` 能否缩小候选。罕见词 `amethyst` 下，两种正文索引都读 811,584 行，p50 都约 26 ms。词元 Bloom 建得更快、体积也更小。前次 1,024 行粒度对照中，两者都只读了 101,952 行。常见词元和短语仍读取整张表，选型同时看命中量和命中行在 granule 中的分布。 |
 | 时间与物理顺序相关的范围查询 | 用 `minmax`。本实验一分钟窗口只读 8,192 行，索引约 49 ms 建成。 |
+
+在 1,024 行 granule 下，下表各索引均读取 101,952 行，命中 100 行。数据来自按 ID 排序的 25.3.8.23 实验。成簇对照的实测版本为 26.11.11.13。 [旧版原始数据](../../clickhouse-search/data/query-comparison.csv) · [新版成簇对照](clickhouse-search.md)
+
+| 查询与索引 | 无二级索引 p50 / p95（ms） | 候选索引 p50 / p95（ms） |
+|---|---:|---:|
+| `postgresrare%` · `ngrambf_v1` | 9.45 / 11.62 | 7.10 / 7.45 |
+| `%needleone%` · `ngrambf_v1` | 9.62 / 11.93 | 7.09 / 8.48 |
+| `amethyst` · `tokenbf_v1` | 33.30 / 41.95 | 11.26 / 12.08 |
+| `amethyst` · `full_text` | 33.30 / 41.95 | 10.57 / 11.54 |
 
 [扩展复测 p50、p95 和读取行数](../../clickhouse-search/data/expanded-full-text-comparison.csv) · [扩展复测建索引成本](../../clickhouse-search/data/expanded-full-text-build-costs.csv) · [扩展复测原始采样、计划和 DateTime 探针](../../clickhouse-search/data/expanded-full-text-runs.zip)
 

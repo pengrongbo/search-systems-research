@@ -62,10 +62,12 @@ done
 | 拼写相似 Top 10，`postgress` | 627.190 | 632.477 | GiST trigram 89.364 | 用 GiST trigram 支持按距离取 Top K |
 | 全文罕见词 `amethyst` | 64.196 | 64.880 | GIN 0.038；GiST 2.426 | `tsvector` + GIN |
 | 全文罕见短语 `"amethyst query planner"` | 68.698 | 68.704 | GIN 1.196；GiST 3.317 | 从 `tsvector` + GIN 开始，检查位置复查成本 |
-| 全文常见短语 `"query planner"` | 116.168 | 115.327 | GIN 193.154；GiST 119.166 | 命中约 21% 时保留顺序扫描作为对照；本实验 GiST 组选择了顺序扫描 |
+| 全文常见短语 `"query planner"` | 116.168 | 115.327 | GIN 193.154；GiST 119.166 | 该合成场景下，GIN 在 4 和 64 MiB `work_mem` 都较慢，保留顺序扫描对照 |
 | 常见词 `quartz` 相关性 Top 20 | 94.221 | 94.252 | GIN 154.631；GiST 96.855 | 比较完整排名查询；约 20 万候选的算分成本仍在 |
 | 第一个 UTC 分钟，59 行 | 68.436 | 0.009 | BRIN 0.162 | 窄范围优先 B-tree；大表物理顺序与时间相关时可评估更小的 BRIN |
 | 最新 20 条 | 90.585 | 0.006 | — | 用时间 B-tree 倒序扫描 |
+
+常见短语的选型还要看正文和回表成本。合成语料的 `query planner` 命中约 21%，GIN 为 193.15 ms，零索引为 116.17 ms。英文维基的 `united states` 同样命中约 21%，GIN 为 24.09 ms，零索引为 51.77 ms。英文长正文短语查询频繁时，从 GIN 开始，同时保留顺序扫描对照。每千篇插入的 p50 为零索引 430 ms、GiST 455 ms、GIN 681 ms。若建索引时间和体积是主要约束，可对照 GiST，但也要核对查询计划和复查成本。需要相关性 Top K 时，单独测完整排序查询。 [真实语料读写对照](wikipedia-follow-up.md)
 
 ### 完整编号查找：B-tree 或 Hash
 
@@ -160,6 +162,23 @@ LIMIT 20;
 常见短语的零索引组和 GiST 组都用了**单进程顺序扫描**，GIN 组用了单进程位图堆扫描。GIN 不存词的位置，位图索引扫描给出 **410,100 行候选**，最后只有 **210,100 行**满足相邻条件。该份末次执行计划中还有 **33,025 个 lossy heap blocks**，因此回表复查也会覆盖额外的行。罕见词的并行计划和相关性 Top 20 的计划不能替代这条查询的计划。相关性 Top 20 仍需算分和排序。 [全文复测原始计划](../../postgresql-search/data/full-text-rerun.zip)
 
 这里测的是短而重复的英文文档上的预热查询。长文档、更大词表、不同的页命中率和 `work_mem` 都可能改变比较结果。没有单独测量 TOAST 对执行时间的影响，也没有验证冷缓存下的交叉点。
+
+### `work_mem` 敏感性
+
+仍使用同一份 100 万行合成语料，每格是三轮共 60 个样本的 p50。各组保持查询谓词和投影一致，使用规划器自行选择的执行计划。
+
+| 查询 | `work_mem`（MiB） | 零索引（ms） | GIN（ms） | GIN 有损堆页 | GIN 复查排除行数 |
+|---|---:|---:|---:|---:|---:|
+| `"query planner"` | 4 | 107.33 | 186.95 | 33,025 | 493,372 |
+| `"query planner"` | 64 | 119.85 | 159.45 | 0 | 200,000 |
+| `quartz` Top 20 | 4 | 101.32 | 157.64 | 12,029 | 132,570 |
+| `quartz` Top 20 | 64 | 100.88 | 141.98 | 0 | 0 |
+
+调到 64 MiB 后，两条 GIN 查询的有损位图页都降为 0。常见短语仍要按位置排除 200,000 个词级候选，两条 GIN 查询在这份合成语料上仍慢于顺序扫描。64 MiB 是这次单客户端测试的敏感性设定。 [汇总 CSV](../../postgresql-search/data/work-mem-control.csv) · [采样、计划和环境配置](../../postgresql-search/data/work-mem-control-runs.zip)
+
+```sh
+python3 postgresql-search/bench.py --rows 1000000 --work-mem-control --output search-results/pg-work-mem
+```
 
 ### 窄时间范围与最近记录：B-tree 或 BRIN
 

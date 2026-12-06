@@ -62,10 +62,12 @@ Use the table to compare candidates, then find the corresponding DDL and query S
 | Ten closest titles to `postgress` | 627.190 | 632.477 | GiST trigram 89.364 | Use trigram GiST for top-K distance ordering. |
 | Rare full-text term `amethyst` | 64.196 | 64.880 | GIN 0.038; GiST 2.426 | Use `tsvector` with GIN. |
 | Rare full-text phrase `"amethyst query planner"` | 68.698 | 68.704 | GIN 1.196; GiST 3.317 | Start with `tsvector` and GIN, and measure positional rechecks. |
-| Common full-text phrase `"query planner"` | 116.168 | 115.327 | GIN 193.154; GiST 119.166 | Keep a sequential-scan baseline at roughly 21% selectivity. The GiST group chose a sequential scan. |
+| Common full-text phrase `"query planner"` | 116.168 | 115.327 | GIN 193.154; GiST 119.166 | In this synthetic case GIN stayed slower at both 4 and 64 MiB `work_mem`. Keep a sequential-scan baseline. |
 | Top 20 by relevance for `quartz` | 94.221 | 94.252 | GIN 154.631; GiST 96.855 | Benchmark the full ranked query, including scoring roughly 200,000 candidates. |
 | First UTC minute, 59 rows | 68.436 | 0.009 | BRIN 0.162 | Start with B-tree for narrow ranges. Evaluate smaller BRIN indexes on large tables loaded in timestamp order. |
 | Latest 20 rows | 90.585 | 0.006 | — | Use a backward scan on the timestamp B-tree. |
+
+Common phrase performance also depends on the documents and the cost of fetching and rechecking rows. On the synthetic corpus, `query planner` matched about 21% and took 193.15 ms with GIN versus 116.17 ms with zero indexes. On English Wikipedia, `united states` also matched about 21% and took 24.09 ms with GIN versus 51.77 ms with zero indexes. For frequent phrase searches on long English documents, start with GIN and keep a sequential-scan baseline. Median insertion time per 1,000 articles was 430 ms with zero indexes, 455 ms with GiST, and 681 ms with GIN. Compare GiST when build time and index size matter, and check its query plan and recheck cost. Benchmark the full ranked query separately when relevance top K matters. [Real-corpus read and write results](wikipedia-follow-up.md)
 
 ### Exact SKU Lookup with B-tree or Hash
 
@@ -160,6 +162,23 @@ LIMIT 20;
 The common-phrase baseline and GiST both chose a **serial sequential scan**. GIN chose a serial bitmap heap scan. GIN does not store positions, so its bitmap index scan produced **410,100 row candidates**, with **210,100** satisfying adjacency. The archived final plan also contains **33,025 lossy heap blocks**, so the recheck covered additional rows. Parallel plans for rare terms or relevance top 20 do not describe this query. The relevance query still needs scoring and sorting. [Archived full-text plans](../../postgresql-search/data/full-text-rerun.zip)
 
 These are warm runs on short, repetitive English documents. Longer documents, larger vocabularies, and different page residency or `work_mem` can change the result. The runs do not isolate TOAST overhead or measure the crossover on a cold cache.
+
+### Sensitivity to `work_mem`
+
+On the same one-million-row synthetic corpus, each cell reports the p50 of 60 samples across three rounds. PostgreSQL chose the plans with its regular planner settings. Each query used the same predicates and projection across index and memory settings.
+
+| Query | `work_mem` (MiB) | Zero indexes (ms) | GIN (ms) | GIN lossy heap blocks | GIN rows removed by recheck |
+|---|---:|---:|---:|---:|---:|
+| `"query planner"` | 4 | 107.33 | 186.95 | 33,025 | 493,372 |
+| `"query planner"` | 64 | 119.85 | 159.45 | 0 | 200,000 |
+| `quartz` Top 20 | 4 | 101.32 | 157.64 | 12,029 | 132,570 |
+| `quartz` Top 20 | 64 | 100.88 | 141.98 | 0 | 0 |
+
+At 64 MiB, both GIN bitmaps had zero lossy blocks. The common phrase still discarded 200,000 word-level candidates during positional rechecks, and both GIN queries still took longer than the sequential-scan baseline on this corpus. Treat 64 MiB as a sensitivity setting for this single-client comparison. [Summary CSV](../../postgresql-search/data/work-mem-control.csv) · [Samples, plans, and environment](../../postgresql-search/data/work-mem-control-runs.zip)
+
+```sh
+python3 postgresql-search/bench.py --rows 1000000 --work-mem-control --output search-results/pg-work-mem
+```
 
 ### Narrow Time Ranges and Latest Records with B-tree or BRIN
 

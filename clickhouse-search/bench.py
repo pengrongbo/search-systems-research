@@ -51,10 +51,11 @@ class Case(NamedTuple):
     clause: str
     candidates: tuple
     expected_rows: int
+    projection: str = "id"
 
     @property
     def sql(self):
-        return f"SELECT id FROM documents {self.clause}"
+        return f"SELECT {self.projection} FROM documents {self.clause}"
 
 
 def cases(rows, extra_full_text=False):
@@ -102,6 +103,13 @@ def cases(rows, extra_full_text=False):
 
 
 def sensitivity_cases(rows, profile):
+    if profile == "body":
+        return [
+            case._replace(workload=workload, projection=projection)
+            for case in cases(rows)
+            if case.workload == "whole_token" and case.parameter in {"amethyst", "quartz"}
+            for workload, projection in (("token_id", "id"), ("token_id_body", "id, body"))
+        ]
     if profile == "title":
         return [
             case._replace(candidates=("title_ngram", "title_full_text_ngram"))
@@ -144,9 +152,10 @@ def json_rows(query, sql):
 
 
 def fingerprint(query, case):
+    hash_sql = "cityHash64(id, body)" if case.projection == "id, body" else "cityHash64(id)"
     row, = json_rows(
-        query, "SELECT count() AS matches, sumWithOverflow(cityHash64(id)) AS sum_hash, "
-        f"groupBitXor(cityHash64(id)) AS xor_hash FROM ({case.sql})",
+        query, f"SELECT count() AS matches, sumWithOverflow({hash_sql}) AS sum_hash, "
+        f"groupBitXor({hash_sql}) AS xor_hash FROM ({case.sql})",
     )
     if int(row["matches"]) != case.expected_rows:
         raise RuntimeError(f"Unexpected row count for {case.workload}/{case.parameter}: {row}")
@@ -262,8 +271,8 @@ def main():
                         help="also compare full-text indexes on SKU and title")
     parser.add_argument("--time-only", action="store_true",
                         help="compare only the time ranges and minmax")
-    parser.add_argument("--text-sensitivity", choices=("placement", "phrase", "title"),
-                        help="run rare-text placement, native phrase, or paired title controls")
+    parser.add_argument("--text-sensitivity", choices=("placement", "phrase", "title", "body"),
+                        help="run rare-text placement, native phrase, paired title, or body projection controls")
     parser.add_argument("--layout", choices=("ordered", "shuffled", "clustered"), default="ordered",
                         help="sort by ID, a hash of ID, or group the rare text together")
     parser.add_argument("--corpus", type=Path, default=CORPUS, help="path to the shared corpus CSV.gz")
@@ -345,6 +354,8 @@ def main():
                           for name, definition in candidates.items()}
         if args.text_sensitivity == "placement":
             candidates = {name: candidates[name] for name in ("title_ngram", "body_tokenbf", "body_full_text")}
+        if args.text_sensitivity == "body":
+            candidates = {name: candidates[name] for name in ("body_tokenbf", "body_full_text")}
         if args.text_sensitivity == "phrase":
             candidates = {"body_full_text": candidates["body_full_text"], **POSITIONAL_TEXT}
         if args.text_sensitivity == "title":
