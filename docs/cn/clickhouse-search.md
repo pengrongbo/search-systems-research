@@ -255,7 +255,7 @@ python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity body --outp
 
 词元 `text` 查 `%needleone%` 的计划生成了索引 LIKE 过滤器，同时保留 100/123 个 granule。新版可通过扫倒排词典求值子串模式，而本语料每个标题还含 ID 词元。该路径约 23 ms，零二级索引约 5 ms。计划能确认访问路径，本实验没有把词典遍历单独计时，不能认定它是唯一原因。
 
-接近的 p50 只作为描述性结果。三轮内连续采样有相关性，这里没有检验显著性或等效性。
+按 ID 排序的 `amethyst` 查询在主矩阵和独立分布对照中均读取 811,584 行。两批的词元 `text` p50 分别为 2.90 和 2.01 ms，词元 Bloom 分别为 11.90 和 13.12 ms。两批的读取字节也一致，实验没有单独定位延迟差异的原因。因此，成簇实验优先用读取行数解释跳读。对前缀等接近的耗时，查看同一批次的重复轮次和配对区间，避免从跨批次的 p50 差值推断固定阈值。 [主矩阵 CSV](../../clickhouse-search/data/26.11.11.13/query-comparison.csv) · [分布对照 CSV](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [标题配对轮次](wikipedia-follow-up.md#标题索引配对轮次)
 
 ### 原生短语与位置索引成本
 
@@ -288,7 +288,7 @@ python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity phrase \
 
 [敏感性结果 CSV](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [建索引成本](../../clickhouse-search/data/26.11.11.13/sensitivity-build-costs.csv) · [原始采样及计划](../../clickhouse-search/data/26.11.11.13/sensitivity-runs.zip)
 
-**适用边界。** 索引大小反映这份高度重复的语料。换词表会改变每个 granule 的 Bloom 占用率和压缩率，也会改变 `text` 的词典和倒排列表。补测用英文维基百科测量构建和批量插入成本，并报告标题查询配对轮次的区间。缓存对照采用数据库重启和来宾系统文件页缓存回收请求。 [补测方法与结果](wikipedia-follow-up.md)
+**适用边界。** 索引大小反映这份高度重复的语料。换词表会改变每个 granule 的 Bloom 占用率和压缩率，也会改变 `text` 的词典和倒排列表。补测用英文维基百科测量构建和批量插入成本，并报告标题查询配对轮次的区间。缓存对照采用数据库重启和来宾系统文件页缓存回收请求。ClickHouse 的受限内存读组还禁用了 swap、暂停目标表合并，并使用一个查询线程和较小的读取块。与两线程的 20,000 篇实验相比，延迟差同时包含规模和配置的变化，选型时应比较组内各索引。 [补测方法与结果](wikipedia-follow-up.md)
 
 ### 选型结论
 

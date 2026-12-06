@@ -255,7 +255,7 @@ The placement control uses exactly the same rows and matches at granularity 8,19
 
 The word-token `text` plan for `%needleone%` shows an index-generated LIKE filter despite retaining 100/123 granules. This release can evaluate substring patterns by scanning the inverted dictionary. On this corpus, the word-token dictionary contains ID tokens, and the index path took about 23 ms versus about 5 ms for the baseline. The plan identifies the access path. The benchmark did not isolate dictionary traversal as the sole cause.
 
-Close p50 results are descriptive. This run does not establish statistical significance or equivalence. Individual calls within one round are not independent experimental replicates.
+Both the main matrix and the separate placement experiment read 811,584 rows for `amethyst` in ID order. Word `text` p50 was 2.90 and 2.01 ms, respectively, and token Bloom was 11.90 and 13.12 ms. Each index reported the same read bytes in both batches. The experiment did not isolate the cause of the latency variation. Use rows read to interpret pruning in the placement test. For close timings such as the title prefix, use repeated rounds within one experiment and paired intervals. The difference between these batches does not establish a universal threshold. [Main matrix CSV](../../clickhouse-search/data/26.11.11.13/query-comparison.csv) · [Placement CSV](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [Paired title rounds](wikipedia-follow-up.md#title-index-paired-rounds)
 
 ### Native Phrase Search and the Cost of Positions
 
@@ -288,7 +288,7 @@ python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity phrase \
 
 [Sensitivity results](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [Build costs](../../clickhouse-search/data/26.11.11.13/sensitivity-build-costs.csv) · [Raw runs](../../clickhouse-search/data/26.11.11.13/sensitivity-runs.zip)
 
-**Limits.** Index byte counts describe this highly repetitive corpus. A different per-granule vocabulary changes Bloom occupancy and compression, and also changes the text index dictionary and postings. The follow-up measures build and batch-insert costs on English Wikipedia and reports uncertainty from paired title-query rounds. The cache protocol requests guest file-cache eviction. [Follow-up methodology and results](wikipedia-follow-up.md)
+**Limits.** Index byte counts describe this highly repetitive corpus. A different per-granule vocabulary changes Bloom occupancy and compression, and also changes the text index dictionary and postings. The follow-up measures build and batch-insert costs on English Wikipedia and reports uncertainty from paired title-query rounds. The cache protocol requests guest file-cache eviction. The ClickHouse memory-limited read phase also disables swap, pauses target-table merges, and uses one query thread with smaller read blocks. Latency changes relative to the two-thread, 20,000-article experiment reflect both scale and configuration. Compare index candidates within each experiment. [Follow-up methodology and results](wikipedia-follow-up.md)
 
 ### Index Selection
 
