@@ -37,6 +37,10 @@ python3 research/paired_rounds.py search-results/title-paired/samples.csv \
 
 ClickHouse 受限内存组在 4 GiB 配额下导入和建索引。读阶段降至 896 MiB，禁用 swap，暂停目标表的合并，并使用单查询线程和较小的读取块。两个引擎的容器均限用两个 CPU。PostgreSQL 设置 `shared_buffers=64MB`、`work_mem=8MB`、`maintenance_work_mem=96MB`，并关闭 JIT 和 autovacuum。ClickHouse 建索引阶段仍可能合并 parts，各读组的底层 part 布局可能不同。
 
+计时的短语查询只返回 `id`。PostgreSQL 的 Top 20 也只返回 `id`，按 `ts_rank_cd` 降序、`id` 升序排序。ClickHouse 在单独的合成语料实验中比较了词元查询返回 `id` 与返回 `id, body`。限内存组的原生短语只返回 ID。下方另有 4 GiB 下的全量语料原生短语投影对照。 [词元查询正文投影对照](clickhouse-search.md#返回正文列的对照)
+
+受限内存组的基表分别约为读阶段配额的 3.52 倍（PostgreSQL）和 1.08 倍（ClickHouse）。首次查询和重复查询耗时接近，单凭耗时无法判断每次有多少物理磁盘读取。这些结果用于各引擎内部的限内存对照。
+
 ## 如何根据补测选索引
 
 - **PostgreSQL。** 英文短语查询频繁时，优先在存储的 `tsvector` 上试 GIN。这组常见短语的 p50 从零索引的 51.77 ms 降到 24.09 ms。GiST 建得更快、占用空间更小，这条短语的延迟接近零索引。写入频繁时，把批量写入与 WAL 一并纳入选型。
@@ -98,6 +102,39 @@ ClickHouse 受限内存组在 4 GiB 配额下导入和建索引。读阶段降�
 [受限内存查询汇总](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-read-summary.csv) · [受限内存组建索引成本](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-builds.csv) · [原始记录](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-runs.zip)
 
 在 896 MiB 组，常见短语的重复查询 p50 从无二级索引的 4,057.27 ms 降到位置索引的 18.02 ms。两组都报告读取 456,867 行，但报告的读取字节从 1.71 GB 降至 4.11 MB。这组收益主要来自避免读取正文。
+
+### Bloom 大小与原生短语投影
+
+ClickHouse 26.11.11.13 在同一份 **456,867 篇英文维基语料**上测试，容器配额为 4 GiB，查询线程数为 2。完整词元用 `hasToken(lowerUTF8(body), …)`，原生短语用 `hasPhrase(lowerUTF8(body), 'united states')`，命中 89,990 篇。罕见词 `amethyst` 命中 97 篇，常见词 `united` 命中 118,746 篇，探测词 `zzzxqvvjbenchmissing` 零命中。Bloom 各档统一用 3 个哈希函数和种子 0。各组统一按 `intDiv(id, 100000)` 分区，普通合并大小上限为 128 MiB，以控制索引物化的内存。
+
+查询单元格为 **p50（ms）/ 读取行数中位数**。每条查询预热两次后采样八次。Bloom 和 `text` 使用相同的索引表达式，查询用 `FORMAT Null` 消费结果，耗时不含发送正文给客户端。在全量表上每个候选建索引一次并记录体积。插入各组从同一份 20,000 行基表开始，三轮共采样 24 个批次。构建和插入数字用于比较这次实验的成本量级。
+
+| 索引 | 罕见词 | 常见词 | 零命中 | 构建（ms） | 体积（MiB） | 每千篇插入 p50（ms） |
+|---|---:|---:|---:|---:|---:|---:|
+| `none` | 1,204.05 / 456,867 | 1,232.66 / 456,867 | 1,207.84 / 456,867 | — | — | 58.16 |
+| `bloom_8k` | 1,142.95 / 454,525 | 1,159.39 / 456,867 | 1,108.69 / 435,303 | 8,797.23 | 0.53 | 106.61 |
+| `bloom_32k` | 894.87 / 353,036 | 1,151.35 / 456,867 | 587.68 / 228,697 | 7,189.56 | 4.75 | 101.59 |
+| `bloom_128k` | 576.62 / 227,403 | 1,205.00 / 456,867 | 44.19 / 10,801 | 7,134.25 | 18.08 | 79.38 |
+| `text` | 4.97 / 227,403 | 6.22 / 456,867 | 3.35 / 0 | 13,497.79 | 217.28 | 135.14 |
+| `positions` | 6.76 / 227,403 | 6.40 / 456,867 | 2.96 / 0 | 28,271.26 | 633.23 | 152.63 |
+
+| 索引 | 短语返回 `id` | 短语返回 `id, body` |
+|---|---:|---:|
+| `none` | 1,805.22 / 456,867 | 1,920.64 / 456,867 |
+| `bloom_8k` | 1,944.89 / 456,867 | 1,900.75 / 456,867 |
+| `bloom_32k` | 1,927.14 / 456,867 | 1,938.38 / 456,867 |
+| `bloom_128k` | 1,822.47 / 456,867 | 1,959.29 / 456,867 |
+| `text` | 1,469.55 / 456,849 | 1,386.30 / 456,849 |
+| `positions` | 12.52 / 456,849 | 310.65 / 456,849 |
+
+- **Bloom。** 对这条零命中查询，任何保留下来的行都没有匹配。位图从 8 KiB 增至 128 KiB，读量从 435,303 行降到 10,801 行，索引体积从 0.53 MiB 增至 18.08 MiB。常见词仍需读全部 granule。调整大小时应跑代表性的罕见词和零命中词，并验证实际跳读量。单个缺失词无法估计整体误报率。
+- **返回正文。** 位置索引只返回 ID 为 12.52 ms，返回正文为 310.65 ms，同样返回正文的零二级索引组为 1,920.64 ms。位置索引投影正文时报告读取约 1.71 GB。这是关闭输出后的服务端对照。
+
+```sh
+python3 research/wiki_clickhouse_controls.py --corpus /private/tmp/wiki-search-corpus/wikipedia.csv.gz --output search-results/wiki-ch-controls
+```
+
+[读测试](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-read-summary.csv) · [插入成本](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-write-summary.csv) · [建索引成本](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-builds.csv) · [采样及计划](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-runs.zip)
 
 ### 标题索引配对轮次
 

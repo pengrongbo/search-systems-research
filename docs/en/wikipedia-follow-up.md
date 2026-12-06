@@ -37,6 +37,10 @@ python3 research/paired_rounds.py search-results/title-paired/samples.csv \
 
 ClickHouse imports and builds indexes with a 4 GiB budget. The read phase lowers that limit to 896 MiB with swap disabled, pauses merges on the target table, and uses one query thread and smaller read blocks. Both engines have a two-CPU container limit. PostgreSQL sets `shared_buffers=64MB`, `work_mem=8MB`, and `maintenance_work_mem=96MB`, with JIT and autovacuum disabled. ClickHouse may merge parts during the build phase, so the physical part layout can differ across the read groups.
 
+Timed phrase queries return only `id`. The PostgreSQL top-20 query also returns only `id`, ordered by descending `ts_rank_cd` and then ascending `id`. A separate synthetic ClickHouse experiment compares returning `id` and `id, body` for token predicates. The memory-limited native phrase test uses the ID-only projection. The separate full-corpus Bloom and projection control below compares both projections at 4 GiB. [Token projection comparison](clickhouse-search.md#returning-the-body-column)
+
+The baseline tables were about 3.52 times the PostgreSQL read-phase budget and 1.08 times the ClickHouse budget. First-query and repeated-query latency were similar. Latency alone does not establish how much was physically read from disk. Use these results for within-engine comparisons under constrained memory.
+
 ## Index selection on this corpus
 
 - **PostgreSQL.** For frequently searched English phrases, start by testing GIN on the stored `tsvector`. Here its common-phrase p50 was 24.09 ms versus 51.77 ms with zero indexes. GiST built faster and used less space, while the measured common phrase ran close to the no-index baseline. Compare write batches and WAL when writes are frequent.
@@ -98,6 +102,39 @@ Median insert WAL grew from **7.07 MiB** with zero indexes to **32.82 MiB** with
 [Read summary](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-read-summary.csv) · [Build costs](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-builds.csv) · [Raw run](../../clickhouse-search/data/26.11.11.13/wikipedia/cache-runs.zip)
 
 In the 896 MiB run the common phrase reached 18.02 ms with positions versus 4,057.27 ms with no secondary index on repeated queries. Both groups reported 456,867 rows read, while reported read bytes dropped from 1.71 GB to 4.11 MB. Here that gain reflects avoiding reads of the body, even though the common phrase touched every granule in the baseline.
+
+### Bloom size and native phrase projection
+
+ClickHouse 26.11.11.13 searched the same **456,867 English Wikipedia articles** under a 4 GiB budget with two query threads. The exact-token queries use `hasToken(lowerUTF8(body), …)`. The native phrase uses `hasPhrase(lowerUTF8(body), 'united states')` and matches 89,990 documents. The rare token `amethyst` matches 97 documents, the common token `united` matches 118,746, and the probe `zzzxqvvjbenchmissing` matches zero. Bloom variants use three hashes and seed 0 at every size. All candidates use the same `intDiv(id, 100000)` partitions with an ordinary merge-size ceiling of 128 MiB. This layout bounds materialization memory.
+
+Each query cell is **p50 ms / median rows read** from eight executions after two warmups. Text and Bloom share the indexed expression. The result is consumed with `FORMAT Null`, so measured times exclude sending the body to the client. Each candidate was built once on the full table and measured for size. Insert p50 covers 24 batches per candidate from three rounds starting at the same 20,000-row table. Treat these build and insert timings as descriptive measurements.
+
+| Index | Rare token | Common token | Missing token | Build (ms) | Index (MiB) | Insert p50 per 1,000 (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| `none` | 1,204.05 / 456,867 | 1,232.66 / 456,867 | 1,207.84 / 456,867 | — | — | 58.16 |
+| `bloom_8k` | 1,142.95 / 454,525 | 1,159.39 / 456,867 | 1,108.69 / 435,303 | 8,797.23 | 0.53 | 106.61 |
+| `bloom_32k` | 894.87 / 353,036 | 1,151.35 / 456,867 | 587.68 / 228,697 | 7,189.56 | 4.75 | 101.59 |
+| `bloom_128k` | 576.62 / 227,403 | 1,205.00 / 456,867 | 44.19 / 10,801 | 7,134.25 | 18.08 | 79.38 |
+| `text` | 4.97 / 227,403 | 6.22 / 456,867 | 3.35 / 0 | 13,497.79 | 217.28 | 135.14 |
+| `positions` | 6.76 / 227,403 | 6.40 / 456,867 | 2.96 / 0 | 28,271.26 | 633.23 | 152.63 |
+
+| Index | Phrase returning `id` | Phrase returning `id, body` |
+|---|---:|---:|
+| `none` | 1,805.22 / 456,867 | 1,920.64 / 456,867 |
+| `bloom_8k` | 1,944.89 / 456,867 | 1,900.75 / 456,867 |
+| `bloom_32k` | 1,927.14 / 456,867 | 1,938.38 / 456,867 |
+| `bloom_128k` | 1,822.47 / 456,867 | 1,959.29 / 456,867 |
+| `text` | 1,469.55 / 456,849 | 1,386.30 / 456,849 |
+| `positions` | 12.52 / 456,849 | 310.65 / 456,849 |
+
+- **Bloom.** For the zero-match token, every row read is unnecessary for this particular probe. Increasing the filter from 8 to 128 KiB reduced rows read from 435,303 to 10,801 while increasing the stored index from 0.53 to 18.08 MiB. The common token still needed every granule. Choose a size on representative rare and missing terms, and verify actual pruning. One absent term does not estimate the distribution of false positives.
+- **Returning the body.** The positional index took 12.52 ms when returning IDs and 310.65 ms when requesting the body, while the no-secondary-index body query took 1,920.64 ms. The positional group read about 1.71 GB when projecting the body. This is a server-side comparison with output suppressed.
+
+```sh
+python3 research/wiki_clickhouse_controls.py --corpus /private/tmp/wiki-search-corpus/wikipedia.csv.gz --output search-results/wiki-ch-controls
+```
+
+[Reads](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-read-summary.csv) · [Insert costs](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-write-summary.csv) · [Build costs](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-builds.csv) · [Samples and plans](../../clickhouse-search/data/26.11.11.13/wikipedia/bloom-projection-runs.zip)
 
 ### Title Index Paired Rounds
 

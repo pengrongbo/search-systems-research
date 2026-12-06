@@ -123,7 +123,7 @@ class Server:
             raise RuntimeError(f"Expected requested corpus rows, loaded {count}")
         if self.pg:
             self.query("VACUUM ANALYZE articles; VACUUM ANALYZE payload")
-        elif not self.cache_profile:
+        elif rows is not None:
             self.query("OPTIMIZE TABLE articles FINAL; OPTIMIZE TABLE payload FINAL")
         return count
 
@@ -276,10 +276,13 @@ def reads(server, args):
     return samples, builds, expected
 
 
-def writes(server):
+def writes(server, starting_rows=None):
     # In each round every candidate starts from the same loaded snapshot.
     # Measure a growing table with eight sequential, disjoint 1,000-row batches.
     samples=[]
+    starting_query = "SELECT id,title,body FROM articles"
+    if starting_rows is not None:
+        starting_query += f" ORDER BY id LIMIT {starting_rows}"
     batch_source = """SELECT id, title, body, row_number() OVER (ORDER BY id) AS sequence FROM payload"""
     for round_number in range(1,4):
         indexes=list(INDEXES[server.engine])
@@ -287,7 +290,7 @@ def writes(server):
         for index in indexes:
             print(f"{server.engine} write round {round_number}: {index}",file=sys.stderr,flush=True)
             server.query(f"CREATE TABLE incoming ({server.columns}) {server.layout}; "
-                         "INSERT INTO incoming (id,title,body) SELECT id,title,body FROM articles")
+                         f"INSERT INTO incoming (id,title,body) {starting_query}")
             if not server.pg:
                 server.query("OPTIMIZE TABLE incoming FINAL")
             if index != "none":
@@ -306,7 +309,7 @@ def writes(server):
                         WHERE id IN (SELECT id + {offset} FROM ({chosen}) AS batch)"""
                     stamp(server.measure(update,1,tag,write=True),samples,
                           round=round_number,index=index,batch=batch+1,workload="update")
-            expected_count=server.query("SELECT count(*) + 8000 FROM articles")
+            expected_count=server.query(f"SELECT count(*) + 8000 FROM ({starting_query}) AS starting")
             if server.query("SELECT count(*) FROM incoming") != expected_count:
                 raise RuntimeError(f"Unexpected write count for {index}")
             server.query("DROP TABLE incoming" + ("" if server.pg else " SYNC"))
