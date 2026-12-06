@@ -1,0 +1,9 @@
+index,definition,materialize_wall_ms_median,materialize_wall_ms_min,materialize_wall_ms_max,index_bytes_median
+sku_bloom,sku TYPE bloom_filter(0.01),80.095,77.051,80.267,1255798
+title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",195.659,192.306,196.433,125067
+body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",465.318,460.318,466.485,23410
+body_full_text,body TYPE full_text(0),802.284,796.131,813.958,36246
+time_minmax,created_at TYPE minmax,49.233,47.817,49.951,1227
+sku_full_text,sku TYPE full_text(0),458.688,446.708,535.499,3985799
+title_full_text,title TYPE full_text(0),457.838,447.827,484.216,4031367
+title_full_text_ngram,title TYPE full_text(3),586.093,576.187,610.746,3689835

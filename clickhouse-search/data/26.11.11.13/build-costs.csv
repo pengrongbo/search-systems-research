@@ -1,0 +1,49 @@
+rows_loaded,granularity,index,definition,build_ms_median,build_ms_min,build_ms_max,index_bytes_median
+10000,8192,sku_bloom,sku TYPE bloom_filter(0.01),54.501,53.827,55.424,12673
+10000,8192,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",61.735,56.852,63.814,8402
+10000,8192,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",58.095,56.851,58.619,591
+10000,8192,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),63.225,60.207,63.997,6831
+10000,8192,time_minmax,created_at TYPE minmax,56.725,53.355,60.989,188
+10000,8192,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),62.413,56.821,70.527,40902
+10000,8192,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),56.498,56.122,56.78,45109
+10000,8192,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),58.134,55.454,58.642,91533
+200000,8192,sku_bloom,sku TYPE bloom_filter(0.01),61.684,59.498,62.966,250367
+200000,8192,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",78.38,77.543,84.452,35274
+200000,8192,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",133.448,132.57,137.814,5712
+200000,8192,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),136.839,134.247,136.974,139577
+200000,8192,time_minmax,created_at TYPE minmax,55.512,53.749,55.735,438
+200000,8192,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),137.945,134.638,143.31,813395
+200000,8192,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),139.786,134.818,139.909,895130
+200000,8192,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),89.398,87.642,91.728,1506063
+500000,8192,sku_bloom,sku TYPE bloom_filter(0.01),69.678,69.243,76.973,625565
+500000,8192,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",123.122,120.806,123.513,66102
+500000,8192,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",236.637,236.472,237.394,13777
+500000,8192,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),242.245,238.935,250.816,351691
+500000,8192,time_minmax,created_at TYPE minmax,62.406,59.556,64.46,824
+500000,8192,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),259.465,247.643,261.8,2042844
+500000,8192,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),257.262,254.01,275.102,2247935
+500000,8192,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),147.695,139.759,153.015,3771174
+800000,8192,sku_bloom,sku TYPE bloom_filter(0.01),75.498,75.202,76.975,1000788
+800000,8192,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",161.257,155.635,161.961,96482
+800000,8192,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",347.801,344.456,358.729,21712
+800000,8192,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),346.723,343.829,347.591,563775
+800000,8192,time_minmax,created_at TYPE minmax,54.391,53.501,66.083,1098
+800000,8192,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),429.042,428.161,443.345,3272256
+800000,8192,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),442.448,438.243,469.995,3600692
+800000,8192,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),198.831,193.549,204.428,6045558
+1000000,8192,sku_bloom,sku TYPE bloom_filter(0.01),86.303,78.685,87.346,1250862
+1000000,8192,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",181.109,180.979,188.746,121359
+1000000,8192,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",419.76,412.541,439.649,27186
+1000000,8192,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),419.813,415.22,428.17,705190
+1000000,8192,time_minmax,created_at TYPE minmax,53.431,53.0,53.85,1322
+1000000,8192,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),512.737,509.965,529.378,4091872
+1000000,8192,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),512.686,507.242,528.578,4502553
+1000000,8192,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),222.895,220.173,225.971,7568637
+1000000,1024,sku_bloom,sku TYPE bloom_filter(0.01),97.338,93.928,102.218,1252821
+1000000,1024,title_ngram,"title TYPE ngrambf_v1(3, 8192, 3, 0)",190.727,186.35,198.719,763734
+1000000,1024,body_tokenbf,"body TYPE tokenbf_v1(8192, 3, 0)",430.413,427.105,435.671,192542
+1000000,1024,body_full_text,body TYPE text(tokenizer = 'splitByNonAlpha'),439.905,423.628,440.269,705190
+1000000,1024,time_minmax,created_at TYPE minmax,60.525,57.213,68.376,8990
+1000000,1024,sku_full_text,sku TYPE text(tokenizer = 'splitByNonAlpha'),528.829,523.057,545.253,4091872
+1000000,1024,title_full_text,title TYPE text(tokenizer = 'splitByNonAlpha'),577.256,547.776,604.45,4502553
+1000000,1024,title_full_text_ngram,title TYPE text(tokenizer = ngrams(3)),240.671,236.931,242.482,7568637

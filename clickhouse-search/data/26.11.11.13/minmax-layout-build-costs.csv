@@ -1,0 +1,3 @@
+layout,rows_loaded,granularity,index,build_ms_median,build_ms_min,build_ms_max,index_bytes_median
+ordered,1000000,8192,time_minmax,56.522,53.78,62.276,1322
+shuffled,1000000,8192,time_minmax,58.954,54.128,70.1,1322
