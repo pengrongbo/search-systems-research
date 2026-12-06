@@ -28,16 +28,16 @@ python3 clickhouse-search/bench.py --version 26.11.11.13 --rows 1000000 \
 
 100 万行合成语料，8,192 行 granule。每行的各组使用同一 SQL，耗时为服务端 p50（ms）。无二级索引组保留 MergeTree 稀疏主索引。短语行取自独立的原生 `hasPhrase` 实验。建索引和查询 SQL 见下方示例。
 
-| 场景和实测输入 | 无二级索引 | 候选索引实测 | 推荐及适用条件 |
+| 场景和实测输入 | 无二级索引 | 候选索引实测&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 推荐及适用条件 |
 |---|---:|---|---|
-| SKU 等值 `SKU-42` | 3.05 | `bloom_filter` 0.94 · 词元 `text` 0.71 | 优先比较 `bloom_filter`，建索引更轻。 |
-| 字段前缀 `LIKE 'postgresrare%'` | 7.21 | `ngrambf_v1` 7.03 · 词元 `text` 5.69 · 三元组 `text` 6.60 | 先测实际匹配分布与读量。本例差距小。 |
-| 词元前缀 `needle` | 11.86 | `ngrambf_v1` 12.06 · 词元 `text` 31.94 · 三元组 `text` 12.14 | 本例从无二级索引开始。 |
-| 包含 `LIKE '%needleone%'` | 4.78 | `ngrambf_v1` 4.95 · 词元 `text` 22.64 · 三元组 `text` 4.65 | 按查询验证三元组 Bloom 或 `text` 的体积和收益。 |
-| 短子串 `LIKE '%pg%'` | 5.15 | `ngrambf_v1` 6.04 · 词元 `text` 5.29 · 三元组 `text` 5.25 | 本例从无二级索引开始，三元组无法缩小候选。 |
-| 罕见词元 `amethyst` | 14.02 | `tokenbf_v1` 11.90 · 词元 `text` 2.90 | 只返回 ID 时优先比较词元 `text`。 |
-| 常见词元 `quartz` | 20.22 | `tokenbf_v1` 16.71 · 词元 `text` 2.51 | 只返回 ID 时优先比较词元 `text`。 |
-| 原生短语 `hasPhrase(body, 'query planner')` | 51.65 | 无位置 `text` 52.71 · 位置 `text` 2.94 | 短语频繁时试实验性位置索引，并计入写入和空间。 |
+| SKU 等值 `SKU-42` | 3.05 | `bloom_filter` 0.94<br>词元 `text` 0.71 | 优先比较 `bloom_filter`，建索引更轻。 |
+| 字段前缀 `LIKE 'postgresrare%'` | 7.21 | `ngrambf_v1` 7.03<br>词元 `text` 5.69<br>三元组 `text` 6.60 | 先测实际匹配分布与读量。本例差距小。 |
+| 词元前缀 `needle` | 11.86 | `ngrambf_v1` 12.06<br>词元 `text` 31.94<br>三元组 `text` 12.14 | 本例从无二级索引开始。 |
+| 包含 `LIKE '%needleone%'` | 4.78 | `ngrambf_v1` 4.95<br>词元 `text` 22.64<br>三元组 `text` 4.65 | 按查询验证三元组 Bloom 或 `text` 的体积和收益。 |
+| 短子串 `LIKE '%pg%'` | 5.15 | `ngrambf_v1` 6.04<br>词元 `text` 5.29<br>三元组 `text` 5.25 | 本例从无二级索引开始，三元组无法缩小候选。 |
+| 罕见词元 `amethyst` | 14.02 | `tokenbf_v1` 11.90<br>词元 `text` 2.90 | 只返回 ID 时优先比较词元 `text`。 |
+| 常见词元 `quartz` | 20.22 | `tokenbf_v1` 16.71<br>词元 `text` 2.51 | 只返回 ID 时优先比较词元 `text`。 |
+| 原生短语 `hasPhrase(body, 'query planner')` | 51.65 | 无位置 `text` 52.71<br>位置 `text` 2.94 | 短语频繁时试实验性位置索引，并计入写入和空间。 |
 | 一分钟时间窗口 | 1.25 | `minmax` 0.86 | 物理顺序与时间相关时，评估 `minmax`。 |
 
 ## 索引与查询示例

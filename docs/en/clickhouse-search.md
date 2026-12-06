@@ -28,16 +28,16 @@ The Docker container uses two CPUs and 4 GiB of memory, and queries run with `ma
 
 One million synthetic rows with 8,192-row granules. Each row compares identical SQL using server-side p50 in ms. The baseline keeps the MergeTree sparse primary index. The phrase row comes from the separate native `hasPhrase` experiment. See the examples below for DDL and queries.
 
-| Scenario and test input | No secondary index | Measured candidates | Recommendation |
+| Scenario and test input | No secondary index | Measured&nbsp;candidates&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Recommendation |
 |---|---:|---|---|
-| Exact SKU `SKU-42` | 3.05 | `bloom_filter` 0.94 · word `text` 0.71 | Start with `bloom_filter` for lower build cost. |
-| Field prefix `LIKE 'postgresrare%'` | 7.21 | `ngrambf_v1` 7.03 · word `text` 5.69 · trigram `text` 6.60 | Measure match placement and reads. These latency differences are small. |
-| Token prefix `needle` | 11.86 | `ngrambf_v1` 12.06 · word `text` 31.94 · trigram `text` 12.14 | Start without a secondary index for this case. |
-| Substring `LIKE '%needleone%'` | 4.78 | `ngrambf_v1` 4.95 · word `text` 22.64 · trigram `text` 4.65 | Compare trigram Bloom and `text` for size and pruning. |
-| Short substring `LIKE '%pg%'` | 5.15 | `ngrambf_v1` 6.04 · word `text` 5.29 · trigram `text` 5.25 | Start without a secondary index here. Trigrams cannot narrow this pattern. |
-| Rare token `amethyst` | 14.02 | `tokenbf_v1` 11.90 · word `text` 2.90 | Start with word `text` for ID-only queries. |
-| Common token `quartz` | 20.22 | `tokenbf_v1` 16.71 · word `text` 2.51 | Start with word `text` for ID-only queries. |
-| Native phrase `hasPhrase(body, 'query planner')` | 51.65 | `text` without positions 52.71 · with positions 2.94 | Compare experimental positions for frequent phrases, including write and storage costs. |
+| Exact SKU `SKU-42` | 3.05 | `bloom_filter` 0.94<br>word `text` 0.71 | Start with `bloom_filter` for lower build cost. |
+| Field prefix `LIKE 'postgresrare%'` | 7.21 | `ngrambf_v1` 7.03<br>word `text` 5.69<br>trigram `text` 6.60 | Measure match placement and reads. These latency differences are small. |
+| Token prefix `needle` | 11.86 | `ngrambf_v1` 12.06<br>word `text` 31.94<br>trigram `text` 12.14 | Start without a secondary index for this case. |
+| Substring `LIKE '%needleone%'` | 4.78 | `ngrambf_v1` 4.95<br>word `text` 22.64<br>trigram `text` 4.65 | Compare trigram Bloom and `text` for size and pruning. |
+| Short substring `LIKE '%pg%'` | 5.15 | `ngrambf_v1` 6.04<br>word `text` 5.29<br>trigram `text` 5.25 | Start without a secondary index here. Trigrams cannot narrow this pattern. |
+| Rare token `amethyst` | 14.02 | `tokenbf_v1` 11.90<br>word `text` 2.90 | Start with word `text` for ID-only queries. |
+| Common token `quartz` | 20.22 | `tokenbf_v1` 16.71<br>word `text` 2.51 | Start with word `text` for ID-only queries. |
+| Native phrase `hasPhrase(body, 'query planner')` | 51.65 | `text` without positions 52.71<br>with positions 2.94 | Compare experimental positions for frequent phrases, including write and storage costs. |
 | One-minute time window | 1.25 | `minmax` 0.86 | Evaluate `minmax` when physical ordering correlates with time. |
 
 ## Indexes and query examples
