@@ -1,0 +1,9 @@
+index,workload,cache,samples,p50_ms,p95_ms,read_rows,read_bytes,written_rows
+none,quantum entanglement,repeated,24,190.274,195.332,20000.0,85035511.0,0.0
+none,united states,repeated,24,175.3555,181.839,20000.0,85195511.0,0.0
+positions,quantum entanglement,repeated,24,0.5794999999999999,0.653,4096.0,4096.0,0.0
+positions,united states,repeated,24,0.698,0.933,20000.0,180000.0,0.0
+text,quantum entanglement,repeated,24,5.672499999999999,6.283,4096.0,16972673.0,0.0
+text,united states,repeated,24,174.604,182.658,20000.0,85215511.0,0.0
+token_bloom,quantum entanglement,repeated,24,199.7245,209.886,20000.0,85035511.0,0.0
+token_bloom,united states,repeated,24,177.183,182.011,20000.0,85195511.0,0.0

@@ -57,8 +57,8 @@ done
 | 场景和实测输入 | 零索引 | 普通 B-tree | 其他候选实测 | 推荐及适用条件 |
 |---|---:|---:|---|---|
 | SKU 等值 `SKU-42` | 57.070 | 0.007 | Hash 0.003 | 默认 B-tree，可支持唯一约束和范围查询；纯等值可比较 Hash |
-| 固定前缀 `LIKE 'postgresrare%'` | 61.855 | 0.034 | B-tree `text_pattern_ops` 0.038；GIN trigram 2.970 | 固定前缀用 B-tree；本表使用 `C` 排序规则，其他排序规则可测 `text_pattern_ops` |
-| 任意位置包含 `ILIKE '%needleone%'` | 107.539 | 117.020 | GIN trigram 1.489；GiST trigram 6.340 | 先试 GIN trigram；`'%pg%'` 这类短输入需单测 |
+| 固定前缀 `LIKE 'postgresrare%'` | 61.855 | 0.034 | B-tree `text_pattern_ops` 0.038；GIN trigram 2.970 | 本表为 `C` 排序规则，普通 B-tree 可用；确定性非 `C` 排序规则应评估 `text_pattern_ops` |
+| 任意位置包含 `ILIKE '%needleone%'` | 107.539 | 117.020 | GIN trigram 1.489；GiST trigram 6.340 | 有可提取三元组时可评估 GIN；`'%pg%'` 无法靠它缩小候选 |
 | 拼写相似 Top 10，`postgress` | 627.190 | 632.477 | GiST trigram 89.364 | 用 GiST trigram 支持按距离取 Top K |
 | 全文罕见词 `amethyst` | 64.196 | 64.880 | GIN 0.038；GiST 2.426 | `tsvector` + GIN |
 | 全文罕见短语 `"amethyst query planner"` | 68.698 | 68.704 | GIN 1.196；GiST 3.317 | 从 `tsvector` + GIN 开始，检查位置复查成本 |
@@ -82,7 +82,7 @@ SELECT id FROM bench_ordered WHERE sku = 'SKU-42';
 
 ### 标题自动补全：B-tree 前缀匹配
 
-查以 `postgresrare` 开头的标题，例如 `postgresrare needleone 10000`。本表使用 `C` 排序规则，普通 B-tree 即可加速固定前缀。其他排序规则下可以比较 `text_pattern_ops`。
+本实验使用 **`C` 排序规则**，因此普通 B-tree 可以为 `LIKE 'postgresrare%'` 提供前缀范围扫描。对确定性的非 `C` 排序规则，例如 ICU `en-US`，应优先评估 `text_pattern_ops`，并检查执行计划。查询样例包括 `postgresrare needleone 10000`。 [PostgreSQL 操作符类](https://www.postgresql.org/docs/18/indexes-opclass.html)
 
 ```sql
 CREATE INDEX demo_title ON bench_ordered USING btree (title);
@@ -93,6 +93,8 @@ SELECT id FROM bench_ordered WHERE title LIKE 'postgresrare%';
 ```
 
 零索引 **61.855**，普通 B-tree **0.034**，`text_pattern_ops` **0.038**，GIN trigram **2.970**。
+
+PostgreSQL 18.6 的 10 万行探针中，`C` 排序规则下普通 B-tree 走 Index Scan；确定性 ICU `en-US-x-icu` 下，普通 B-tree 走 Seq Scan，`text_pattern_ops` 恢复 Index Scan。三组均返回同样 10 行。这是每组执行一次的计划对照。 [探针 SQL](../../postgresql-search/prefix-collation.sql) · [实际计划](../../postgresql-search/data/prefix-collation-plans.txt)
 
 ### 标题任意位置包含：GIN trigram
 
@@ -105,7 +107,7 @@ CREATE INDEX demo_title_gin ON bench_ordered USING gin (title gin_trgm_ops);
 SELECT id FROM bench_ordered WHERE title ILIKE '%needleone%';
 ```
 
-零索引 **107.539**，普通 B-tree **117.020**（并行顺序扫描），GIN trigram **1.489**，GiST trigram **6.340**。如果改查 `ILIKE '%pg%'`，这个模式没有完整三元组可筛候选，本实验零索引 **102.686**，普通 B-tree **104.005**，GIN **328.876**，GiST **271.881**。短输入应单独验证。
+零索引 **107.539**，普通 B-tree **117.020**（并行顺序扫描），GIN trigram **1.489**，GiST trigram **6.340**。如果改查 `ILIKE '%pg%'`，这个模式没有完整三元组可筛候选，本实验零索引 **102.686**，普通 B-tree **104.005**，GIN **328.876**，GiST **271.881**。双侧通配符包围的两字符字面量（如 `'%pg%'`）没有可提取的三元组。若优化器仍选三元组索引，该模式会退化为全索引扫描。判断条件是模式能否提取三元组，带词边界的短模式和相似度运算有不同规则。 [PostgreSQL pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html#PGTRGM-INDEX)
 
 ### 按拼写距离取 Top 10：GiST trigram
 
@@ -155,7 +157,9 @@ LIMIT 20;
 | `"query planner"`，命中 ID 997、10000，词不相邻的 ID 1 不命中 | 116.168 | 115.327 | 193.154 | 119.166 |
 | `quartz` 按相关性取前 20 条 | 94.221 | 94.252 | 154.631 | 96.855 |
 
-常见短语的 GIN 组走位图索引扫描，GiST 组选择顺序扫描。相关性 Top 20 的两组都需要算分和排序；命中多时应保留零索引对照。
+常见短语的零索引组和 GiST 组都用了**单进程顺序扫描**，GIN 组用了单进程位图堆扫描。GIN 不存词的位置，位图索引扫描给出 **410,100 行候选**，最后只有 **210,100 行**满足相邻条件。该份末次执行计划中还有 **33,025 个 lossy heap blocks**，因此回表复查也会覆盖额外的行。罕见词的并行计划和相关性 Top 20 的计划不能替代这条查询的计划。相关性 Top 20 仍需算分和排序。 [全文复测原始计划](../../postgresql-search/data/full-text-rerun.zip)
+
+这里测的是短而重复的英文文档上的预热查询。长文档、更大词表、不同的页命中率和 `work_mem` 都可能改变比较结果。没有单独测量 TOAST 对执行时间的影响，也没有验证冷缓存下的交叉点。
 
 ### 窄时间范围与最近记录：B-tree 或 BRIN
 
@@ -176,6 +180,29 @@ SELECT id FROM bench_ordered ORDER BY created_at DESC LIMIT 20;
 |---|---:|---:|---:|
 | UTC 第一分钟，59 行 | 68.436 | 0.009 | 0.162 |
 | 最近 20 条，ID 1,000,000 到 999,981 | 90.585 | 0.006 | 未测，B-tree 提供有序扫描 |
+
+### BRIN 的有序与乱序对照
+
+| 物理布局 | 窗口 | 零索引 p50（ms） | B-tree | BRIN |
+|---|---|---:|---:|---:|
+| 按时间 | 第一个分钟 | 68.436 | 0.009 | 0.162 |
+| 按时间 | 前半张表 | 123.870 | 101.213 | 69.525 |
+| 乱序 | 第一个分钟 | 70.025 | 0.024 | 7.463 |
+| 乱序 | 前半张表 | 131.791 | 132.062 | 132.103 |
+
+相同的 UTC 一分钟查询在两种布局都命中 59 行。乱序将时间分散到各页范围，削弱 BRIN 的跳读能力。乱序宽窗口的 p50 基本没有改善。这些数字来自已有的五档实验。
+
+### 五档规模的查询延迟
+
+| 行数 | SKU 等值：零索引 → B-tree（ms） | `amethyst`：零索引 → GIN（ms） |
+|---:|---:|---:|
+| 10,000 | 0.295 → 0.005 | 0.606 → 0.005 |
+| 200,000 | 9.086 → 0.006 | 10.925 → 0.012 |
+| 500,000 | 33.641 → 0.005 | 32.216 → 0.022 |
+| 800,000 | 48.243 → 0.006 | 53.195 → 0.034 |
+| 1,000,000 | 57.070 → 0.007 | 64.196 → 0.038 |
+
+这些 p50 只描述本语料上的点查和已存储向量的罕见词查询。索引体积和查询耗时不能估算生产场景中的持续插入、更新维护成本或 p95。
 
 ### 复核查询结果
 
@@ -206,6 +233,7 @@ SKU、标题和日期来自完整矩阵，全文来自增加罕见短语的复�
 
 ## 测量和判读
 
+- **实测环境**：`shared_buffers=256 MiB`、`work_mem=4 MiB`、`effective_cache_size=2 GiB`、`max_parallel_workers_per_gather=2`、`max_parallel_workers=8`，容器为 2 CPU、4 GiB 内存。并行上限是配置，实际使用的 worker 数从每条计划核对。
 - **读测试**按轮打乱索引组和查询顺序，记录种子和组位置。每个查询在同一连接内预热后连续运行 `EXPLAIN (ANALYZE, BUFFERS, WAL, TIMING OFF)`。这是预热后的单客户端、带 EXPLAIN 采样的服务端执行时间。它不包含规划、网络传输或客户端耗时，也不代表冷缓存和并发吞吐量。同一轮内连续采样可能相关，判读时同时看跨轮 p50 范围与执行计划。
 - **正确性**用零索引结果建立参考。逐组比对返回行数，以及排序后 ID 的摘要；相似度 Top 10 比对距离，允许边界同分行互换。相关性 Top 20 用 ID 打破同分。若结果有差异，脚本报错。
 - **写测试**每轮打乱索引组顺序，每组用新版表从相同快照重新装载，先插入同一份预置的最多 1,000 行，再更新固定的一批旧行的标题和正文。报告单批执行时间、WAL 字节和 full-page image 数。更新包含目标行定位成本；写入仅对这组批处理负责，三轮原始结果不足以估计写入 p95。
@@ -222,3 +250,5 @@ CSV 按实验所用的确定性 [setup.sql](../../postgresql-search/setup.sql) �
 | 完整查询矩阵 | [查询对照 CSV](../../postgresql-search/data/full-query-comparison.csv) | [执行计划、采样和运行配置](../../postgresql-search/data/full-query-matrix.zip) |
 | 加入罕见短语的全文复测 | [全文对照 CSV](../../postgresql-search/data/full-text-comparison.csv) | [执行计划、采样和运行配置](../../postgresql-search/data/full-text-rerun.zip) |
 | 独立建索引测量 | [建索引成本 CSV](../../postgresql-search/data/build-costs.csv) | [建索引原始采样](../../postgresql-search/data/index-build-samples.csv)和[分档运行配置](../../postgresql-search/data/index-build-runs.zip) |
+
+[英文维基百科语料与写入成本补测](wikipedia-follow-up.md)。

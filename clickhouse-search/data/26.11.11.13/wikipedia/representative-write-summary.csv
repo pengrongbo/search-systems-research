@@ -1,0 +1,5 @@
+index,workload,samples,p50_ms,p95_ms,read_rows,read_bytes,written_rows
+none,insert,24,72.35,99.309,12000.0,95759569.0,1000.0
+positions,insert,24,170.9295,384.637,12000.0,95759569.0,1000.0
+text,insert,24,139.2735,222.3,12000.0,95759569.0,1000.0
+token_bloom,insert,24,113.08099999999999,144.475,12000.0,95759569.0,1000.0

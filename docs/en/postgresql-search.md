@@ -57,8 +57,8 @@ Use the table to compare candidates, then find the corresponding DDL and query S
 | Scenario and test input | Zero indexes | Ordinary B-tree | Other candidates | Recommendation |
 |---|---:|---:|---|---|
 | Exact SKU `SKU-42` | 57.070 | 0.007 | Hash 0.003 | Start with B-tree for equality plus uniqueness or ranges. Compare Hash for equality-only workloads. |
-| Anchored prefix `LIKE 'postgresrare%'` | 61.855 | 0.034 | B-tree `text_pattern_ops` 0.038; GIN trigram 2.970 | Use B-tree for anchored prefixes. This table uses `C` collation. Compare `text_pattern_ops` under other collations. |
-| Substring `ILIKE '%needleone%'` | 107.539 | 117.020 | GIN trigram 1.489; GiST trigram 6.340 | Try trigram GIN first. Test short inputs such as `'%pg%'` separately. |
+| Anchored prefix `LIKE 'postgresrare%'` | 61.855 | 0.034 | B-tree `text_pattern_ops` 0.038; GIN trigram 2.970 | Ordinary B-tree works here under `C` collation. Evaluate `text_pattern_ops` for deterministic non-`C` collations. |
+| Substring `ILIKE '%needleone%'` | 107.539 | 117.020 | GIN trigram 1.489; GiST trigram 6.340 | Evaluate trigram GIN when the pattern yields trigrams. `'%pg%'` cannot use them to narrow candidates. |
 | Ten closest titles to `postgress` | 627.190 | 632.477 | GiST trigram 89.364 | Use trigram GiST for top-K distance ordering. |
 | Rare full-text term `amethyst` | 64.196 | 64.880 | GIN 0.038; GiST 2.426 | Use `tsvector` with GIN. |
 | Rare full-text phrase `"amethyst query planner"` | 68.698 | 68.704 | GIN 1.196; GiST 3.317 | Start with `tsvector` and GIN, and measure positional rechecks. |
@@ -82,7 +82,7 @@ Zero indexes took **57.070**, B-tree **0.007**, and Hash **0.003**. Both indexed
 
 ### Title Autocomplete with a B-tree Prefix Scan
 
-Find titles beginning with `postgresrare`, such as `postgresrare needleone 10000`. The table uses `C` collation, so an ordinary B-tree can accelerate anchored prefixes. Compare `text_pattern_ops` under other collations.
+This table uses **`C` collation**, so an ordinary B-tree can provide range access for `LIKE 'postgresrare%'`. For deterministic non-`C` collations such as ICU `en-US`, evaluate `text_pattern_ops` and check the plan. The query matches titles such as `postgresrare needleone 10000`. [PostgreSQL operator classes](https://www.postgresql.org/docs/18/indexes-opclass.html)
 
 ```sql
 CREATE INDEX demo_title ON bench_ordered USING btree (title);
@@ -93,6 +93,8 @@ SELECT id FROM bench_ordered WHERE title LIKE 'postgresrare%';
 ```
 
 Zero indexes took **61.855**, ordinary B-tree **0.034**, `text_pattern_ops` **0.038**, and trigram GIN **2.970**.
+
+100,000-row plan probe on PostgreSQL 18.6: ordinary B-tree uses an Index Scan under `C`. Under deterministic ICU `en-US-x-icu`, the same prefix query uses Seq Scan with ordinary B-tree and Index Scan with `text_pattern_ops`. All three return the same 10 rows. This is a plan probe with one execution per case. [SQL](../../postgresql-search/prefix-collation.sql) · [Captured plans](../../postgresql-search/data/prefix-collation-plans.txt)
 
 ### Title Substring Search with Trigram GIN
 
@@ -105,7 +107,7 @@ CREATE INDEX demo_title_gin ON bench_ordered USING gin (title gin_trgm_ops);
 SELECT id FROM bench_ordered WHERE title ILIKE '%needleone%';
 ```
 
-Zero indexes took **107.539**, ordinary B-tree **117.020** with a parallel sequential scan, trigram GIN **1.489**, and trigram GiST **6.340**. The short pattern `ILIKE '%pg%'` has no extractable trigrams. It took **102.686** with zero indexes, **104.005** with ordinary B-tree, **328.876** with GIN, and **271.881** with GiST. Test short inputs separately.
+Zero indexes took **107.539**, ordinary B-tree **117.020** with a parallel sequential scan, trigram GIN **1.489**, and trigram GiST **6.340**. The short pattern `ILIKE '%pg%'` has no extractable trigrams. It took **102.686** with zero indexes, **104.005** with ordinary B-tree, **328.876** with GIN, and **271.881** with GiST. An unanchored two-character literal such as `'%pg%'` has no extractable trigrams. If PostgreSQL still chooses a trigram index for this pattern, it degenerates into a full index scan. Trigram extraction depends on the pattern, including possible word boundaries and the operator. [PostgreSQL pg_trgm](https://www.postgresql.org/docs/18/pgtrgm.html#PGTRGM-INDEX)
 
 ### Ten Closest Titles with Trigram GiST
 
@@ -155,7 +157,9 @@ LIMIT 20;
 | `"query planner"` matches IDs 997 and 10000. The terms in ID 1 are separated. | 116.168 | 115.327 | 193.154 | 119.166 |
 | Top 20 by relevance for `quartz` | 94.221 | 94.252 | 154.631 | 96.855 |
 
-For the common phrase, the GIN group used a bitmap index scan and the GiST group chose a sequential scan. Both relevance top-20 groups must score and sort candidates. Keep a zero-index baseline for broad matches.
+The common-phrase baseline and GiST both chose a **serial sequential scan**. GIN chose a serial bitmap heap scan. GIN does not store positions, so its bitmap index scan produced **410,100 row candidates**, with **210,100** satisfying adjacency. The archived final plan also contains **33,025 lossy heap blocks**, so the recheck covered additional rows. Parallel plans for rare terms or relevance top 20 do not describe this query. The relevance query still needs scoring and sorting. [Archived full-text plans](../../postgresql-search/data/full-text-rerun.zip)
+
+These are warm runs on short, repetitive English documents. Longer documents, larger vocabularies, and different page residency or `work_mem` can change the result. The runs do not isolate TOAST overhead or measure the crossover on a cold cache.
 
 ### Narrow Time Ranges and Latest Records with B-tree or BRIN
 
@@ -176,6 +180,29 @@ SELECT id FROM bench_ordered ORDER BY created_at DESC LIMIT 20;
 |---|---:|---:|---:|
 | First UTC minute, 59 rows | 68.436 | 0.009 | 0.162 |
 | Latest 20 rows, IDs 1,000,000 through 999,981 | 90.585 | 0.006 | Not measured. B-tree provides an ordered scan. |
+
+### BRIN on Ordered and Shuffled Rows
+
+| Layout | Window | Zero indexes p50 (ms) | B-tree | BRIN |
+|---|---|---:|---:|---:|
+| Timestamp order | First minute | 68.436 | 0.009 | 0.162 |
+| Timestamp order | First half of the table | 123.870 | 101.213 | 69.525 |
+| Shuffled | First minute | 70.025 | 0.024 | 7.463 |
+| Shuffled | First half of the table | 131.791 | 132.062 | 132.103 |
+
+The same UTC first-minute query has 59 matches in either layout. Shuffling scatters timestamps across page ranges and weakens BRIN pruning. The wide shuffled query showed essentially no p50 improvement. These are existing measurements from the five-size run.
+
+### Read Latency Across Data Sizes
+
+| Rows | Exact SKU: zero indexes → B-tree (ms) | `amethyst`: zero indexes → GIN (ms) |
+|---:|---:|---:|
+| 10,000 | 0.295 → 0.005 | 0.606 → 0.005 |
+| 200,000 | 9.086 → 0.006 | 10.925 → 0.012 |
+| 500,000 | 33.641 → 0.005 | 32.216 → 0.022 |
+| 800,000 | 48.243 → 0.006 | 53.195 → 0.034 |
+| 1,000,000 | 57.070 → 0.007 | 64.196 → 0.038 |
+
+These measurements describe an exact point lookup and a rare term with the stored search vector. The build-size and read results do not estimate sustained insert/update maintenance or production p95.
 
 ### Review Query Results
 
@@ -206,6 +233,7 @@ Server-side timing begins when the DDL starts and ends when the index creation c
 
 ## Measurement and Interpretation
 
+- **Measured settings.** `shared_buffers=256 MiB`, `work_mem=4 MiB`, `effective_cache_size=2 GiB`, `max_parallel_workers_per_gather=2`, and `max_parallel_workers=8`, in a container limited to 2 CPUs and 4 GiB of memory. The plans show the actual number of workers used.
 - **Reads.** Shuffle index-group and query order by round, and record the seed and group position. Warm the query on the same connection, then repeat `EXPLAIN (ANALYZE, BUFFERS, WAL, TIMING OFF)`. This measures warm server-side execution with one client and EXPLAIN enabled. Planning, transport, client overhead, cold-cache latency, and concurrent throughput are outside that measurement. Samples within a round can be correlated, so consider the range of per-round p50 values and the plans.
 - **Correctness.** Use the zero-index results as the reference. Check row counts and a digest of sorted IDs for each group. For similarity top 10, compare distances and allow equal-distance rows to swap at the boundary. For relevance top 20, break ties by ID. The runner fails if results differ.
 - **Writes.** Shuffle index-group order each round. Reload each group from the same snapshot into a fresh table. Insert a staged batch of up to 1,000 rows, then update the title and body of a fixed batch of existing rows. Record execution time, WAL bytes, and full-page images. Update time includes locating the target rows. Three rounds give raw batch samples and are insufficient for a write p95 estimate.
@@ -222,3 +250,5 @@ The export was regenerated in PostgreSQL 18.6 from [setup.sql](../../postgresql-
 | Full query matrix | [Query comparison CSV](../../postgresql-search/data/full-query-comparison.csv) | [Execution plans, samples, and settings](../../postgresql-search/data/full-query-matrix.zip) |
 | Full-text rerun with the rare phrase | [Full-text comparison CSV](../../postgresql-search/data/full-text-comparison.csv) | [Execution plans, samples, and settings](../../postgresql-search/data/full-text-rerun.zip) |
 | Standalone index creation | [Index build costs CSV](../../postgresql-search/data/build-costs.csv) | [Raw build samples](../../postgresql-search/data/index-build-samples.csv) and [per-size settings](../../postgresql-search/data/index-build-runs.zip) |
+
+[Wikipedia follow-up with representative text and write costs](wikipedia-follow-up.md).

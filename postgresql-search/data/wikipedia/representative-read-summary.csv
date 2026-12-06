@@ -1,0 +1,10 @@
+index,workload,cache,samples,p50_ms,p95_ms,read_blocks,wal_bytes
+gin,quantum entanglement,repeated,24,0.013,0.024,0.0,0.0
+gin,united states,repeated,24,24.0865,28.867,7842.0,0.0
+gin,united states top20,repeated,24,27.101,32.933,4063.5,0.0
+gist,quantum entanglement,repeated,24,3.3955,3.561,0.0,0.0
+gist,united states,repeated,24,52.674499999999995,53.766,15258.0,0.0
+gist,united states top20,repeated,24,63.754000000000005,76.27,14776.5,0.0
+none,quantum entanglement,repeated,24,51.251999999999995,54.13,15256.5,0.0
+none,united states,repeated,24,51.7655,59.426,15239.5,0.0
+none,united states top20,repeated,24,60.782,65.278,14793.5,0.0

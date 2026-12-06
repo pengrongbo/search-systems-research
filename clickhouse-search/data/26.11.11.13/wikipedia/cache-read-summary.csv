@@ -1,0 +1,13 @@
+index,workload,cache,samples,p50_ms,p95_ms,read_rows,read_bytes,written_rows
+none,quantum entanglement,repeated,24,4335.0165,4345.31,456867.0,1707577819.0,0.0
+none,united states,repeated,24,4057.2745,4124.233,456867.0,1711198203.0,0.0
+none,united states,restart_fadvise,3,4063.844,,456867,1711198203,0
+positions,quantum entanglement,repeated,24,3.06,4.492,155648.0,190200.0,0.0
+positions,united states,repeated,24,18.021500000000003,18.673,456867.0,4111803.0,0.0
+positions,united states,restart_fadvise,3,29.608,,456867,4111803,0
+text,quantum entanglement,repeated,24,320.736,331.376,155648.0,27791682.0,0.0
+text,united states,repeated,24,3970.766,4025.625,456867.0,1711655070.0,0.0
+text,united states,restart_fadvise,3,3942.437,,456867,1711655070,0
+token_bloom,quantum entanglement,repeated,24,4744.644,4898.725,456867.0,1707577819.0,0.0
+token_bloom,united states,repeated,24,4472.527,4507.795,456867.0,1711198203.0,0.0
+token_bloom,united states,restart_fadvise,3,4494.976,,456867,1711198203,0

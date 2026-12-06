@@ -40,6 +40,11 @@ TEXT_INDEXES = {
 }
 
 
+POSITIONAL_TEXT = {
+    "body_text_positions": "body TYPE text(tokenizer = 'splitByNonAlpha', support_phrase_search = 1)",
+}
+
+
 class Case(NamedTuple):
     workload: str
     parameter: str
@@ -94,6 +99,29 @@ def cases(rows, extra_full_text=False):
             f"AND created_at < toDateTime('2020-01-01 00:00:00', 'UTC') + INTERVAL {width} SECOND",
             ("time_minmax",), width - 1,
         )
+
+
+def sensitivity_cases(rows, profile):
+    if profile == "title":
+        return [
+            case._replace(candidates=("title_ngram", "title_full_text_ngram"))
+            for case in cases(rows)
+            if (case.workload, case.parameter) in {
+                ("field_prefix", "postgresrare"), ("substring", "needleone"),
+            }
+        ]
+    if profile == "placement":
+        return [
+            case for case in cases(rows)
+            if (case.workload, case.parameter) in {
+                ("whole_token", "amethyst"), ("substring", "needleone"),
+            }
+        ]
+    return [
+        Case("native_phrase", term, f"WHERE hasPhrase(body, '{term}')",
+             ("body_full_text", "body_text_positions"), count * (rows // 10_000))
+        for term, count in (("amethyst query planner", 1), ("query planner", 2101))
+    ]
 
 
 def capture(*command):
@@ -176,6 +204,8 @@ def experiment(query, index_size, args, candidates):
     workloads = [] if args.build_only else list(cases(args.rows, args.extra_full_text))
     if args.time_only:
         workloads = [case for case in workloads if case.workload == "time_range"]
+    if args.text_sensitivity:
+        workloads = sensitivity_cases(args.rows, args.text_sensitivity)
     reference = {case: fingerprint(query, case) for case in workloads}
     samples, builds, plans = [], [], []
     for round_number in range(1, args.rounds + 1):
@@ -232,8 +262,10 @@ def main():
                         help="also compare full-text indexes on SKU and title")
     parser.add_argument("--time-only", action="store_true",
                         help="compare only the time ranges and minmax")
-    parser.add_argument("--layout", choices=("ordered", "shuffled"), default="ordered",
-                        help="sort the table by ID or by a deterministic hash of ID")
+    parser.add_argument("--text-sensitivity", choices=("placement", "phrase", "title"),
+                        help="run rare-text placement, native phrase, or paired title controls")
+    parser.add_argument("--layout", choices=("ordered", "shuffled", "clustered"), default="ordered",
+                        help="sort by ID, a hash of ID, or group the rare text together")
     parser.add_argument("--corpus", type=Path, default=CORPUS, help="path to the shared corpus CSV.gz")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -243,6 +275,11 @@ def main():
         parser.error("granularity, rounds and repeats must be positive, and warmups nonnegative")
     if args.time_only and args.extra_full_text:
         parser.error("--time-only and --extra-full-text select different workloads")
+    if args.text_sensitivity and (args.version != STABLE_VERSION or args.time_only
+                                  or args.extra_full_text or args.build_only):
+        parser.error("--text-sensitivity requires the stable version and a standalone query benchmark")
+    if args.layout == "clustered" and args.text_sensitivity != "placement":
+        parser.error("--layout clustered is available for the placement control")
     corpus_digest = hashlib.sha256(args.corpus.read_bytes()).hexdigest()
     image = f"clickhouse/clickhouse-server:{args.version}"
     legacy = args.version == LEGACY_VERSION
@@ -276,7 +313,12 @@ def main():
         schema = (ROOT / "schema.sql").read_text()
         if args.layout == "shuffled":
             schema = schema.replace("ORDER BY id", "ORDER BY (cityHash64(id), id)")
-        query(schema.replace("index_granularity = 8192", f"index_granularity = {args.granularity}"))
+        if args.layout == "clustered":
+            schema = schema.replace("ORDER BY id", "ORDER BY (hasToken(body, 'amethyst'), id)")
+        schema = schema.replace("index_granularity = 8192", f"index_granularity = {args.granularity}")
+        if args.text_sensitivity == "phrase":
+            schema = schema.rstrip().removesuffix(";") + ", allow_experimental_text_index_phrase_search = 1;"
+        query(schema)
         load_corpus(command, args.corpus, args.rows)
         query("OPTIMIZE TABLE documents FINAL")
         part, = json_rows(query, """
@@ -301,6 +343,13 @@ def main():
         if not legacy:
             candidates = {name: TEXT_INDEXES.get(name, definition)
                           for name, definition in candidates.items()}
+        if args.text_sensitivity == "placement":
+            candidates = {name: candidates[name] for name in ("title_ngram", "body_tokenbf", "body_full_text")}
+        if args.text_sensitivity == "phrase":
+            candidates = {"body_full_text": candidates["body_full_text"], **POSITIONAL_TEXT}
+        if args.text_sensitivity == "title":
+            candidates = {"title_ngram": candidates["title_ngram"],
+                          "title_full_text_ngram": TEXT_INDEXES["title_full_text_ngram"]}
         samples, builds, plans = experiment(query, index_size, args, candidates)
         args.output.mkdir(parents=True, exist_ok=True)
         if not args.build_only:
@@ -317,7 +366,7 @@ def main():
             rounds=args.rounds, repeats=args.repeats, warmups=args.warmups, seed=args.seed,
             cpus=2, memory="4g", max_threads=2, part=part, schema=query("SHOW CREATE TABLE documents FORMAT TSVRaw"),
             candidates=candidates, build_only=args.build_only, layout=args.layout, time_only=args.time_only,
-            index_size_metric="sum_of_index_file_bytes",
+            text_sensitivity=args.text_sensitivity, index_size_metric="sum_of_index_file_bytes",
         )
         (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         print(f"Wrote ClickHouse results to {args.output}")

@@ -1,0 +1,16 @@
+index,workload,cache,samples,p50_ms,p95_ms,read_blocks,wal_bytes
+gin,quantum entanglement,repeated,24,0.175,0.245,0.0,0.0
+gin,united states,repeated,24,923.8405,968.322,174621.0,0.0
+gin,united states,restart_fadvise,3,884.886,,174619,0
+gin,united states top20,repeated,24,1157.363,1230.074,174606.0,0.0
+gin,united states top20,restart_fadvise,3,1103.367,,174605,0
+gist,quantum entanglement,repeated,24,1865.33,1954.117,77589.0,0.0
+gist,united states,repeated,24,1670.6875,1757.785,323225.0,0.0
+gist,united states,restart_fadvise,3,1594.866,,323230,0
+gist,united states top20,repeated,24,1122.8694999999998,1251.842,323271.5,0.0
+gist,united states top20,restart_fadvise,3,1050.907,,323259,0
+none,quantum entanglement,repeated,24,1008.981,1091.856,323238.0,0.0
+none,united states,repeated,24,1682.693,1744.321,323225.0,0.0
+none,united states,restart_fadvise,3,1609.154,,323230,0
+none,united states top20,repeated,24,1122.1765,1190.185,323275.0,0.0
+none,united states top20,restart_fadvise,3,1058.659,,323265,0

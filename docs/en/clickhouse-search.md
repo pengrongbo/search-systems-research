@@ -22,6 +22,8 @@ python3 clickhouse-search/bench.py --version 26.11.11.13 --rows 1000000 \
   --output search-results/clickhouse-26.11/1000000-g1024
 ```
 
+The Docker container uses two CPUs and 4 GiB of memory, and queries run with `max_threads=2`. Each benchmark table is consolidated into one active part, with fixed row-based granules and adaptive byte sizing disabled.
+
 ## Indexes and query examples
 
 The baseline has no secondary skipping indexes and retains the MergeTree sparse primary index on ID. Use only one candidate on a given table at a time. `MATERIALIZE INDEX` builds the index for existing data. Remove the candidate before testing another on that table. The deprecated token and n-gram Bloom indexes provide upgrade comparators. [ClickHouse native text index and Bloom alternatives](https://clickhouse.com/blog/clickhouse-full-text-search-object-storage)
@@ -65,7 +67,7 @@ WHERE created_at >= toDateTime('2020-01-01 00:00:00', 'UTC')
   AND created_at < toDateTime('2020-01-01 00:01:00', 'UTC');
 ```
 
-The body phrase query preserves the explicit adjacency check from the older benchmark. This lets the version comparison use identical SQL. Native phrase operators, stemming, and relevance ranking are outside the timed workload matrix.
+The main body phrase query preserves the explicit adjacency check from the older benchmark for identical SQL. A separate native `hasPhrase` control below tests positional acceleration. Stemming and ranking are outside the timed workloads.
 
 ## Lexical Full-text Search and Relevance Ranking
 
@@ -192,13 +194,76 @@ These are medians of three builds at one million rows and 8,192 rows per granule
 | `created_at TYPE minmax` | 53.43 | 1,322 |
 
 
+### Sensitivity to Scale, Placement, and Granule Size
+
+The 100 rare hits occur once per 10,000 IDs in the original order. At granularity 8,192, they occupy 100 of 123 granules. That distribution limits pruning. The controls below separate granule size from physical placement.
+
+| Rows | Rare token Bloom p50 (ms) | Rare token native text p50 (ms) |
+|---:|---:|---:|
+| 10,000 | 0.53 | 0.50 |
+| 200,000 | 4.87 | 1.03 |
+| 500,000 | 7.68 | 1.53 |
+| 800,000 | 10.39 | 2.04 |
+| 1,000,000 | 11.90 | 2.90 |
+
+| Query and index | 8,192 granule p50 / p95 (ms) | Rows read | 1,024 granule p50 / p95 (ms) | Rows read |
+|---|---:|---:|---:|---:|
+| Body token Bloom | 11.90 / 13.63 | 811,584 | 4.65 / 8.82 | 101,952 |
+| Body word text | 2.90 / 3.16 | 811,584 | 1.84 / 2.99 | 101,952 |
+| Title trigram Bloom | 4.95 / 8.53 | 811,584 | 4.00 / 6.21 | 101,952 |
+
+The placement control uses exactly the same rows and matches at granularity 8,192. The clustered layout sorts on the rare-term flag and then ID. In this corpus, the 100 rare title and body hits are the same rows, so both collect in the last, short granule. This is an intentionally favorable layout. Sorting also changes compression, so read counts are the clearest measure of pruning.
+
+| Query and index | Uniform p50 / p95 (ms) | Rows read | Clustered p50 / p95 (ms) | Rows read |
+|---|---:|---:|---:|---:|
+| Body token Bloom | 13.12 / 15.77 | 811,584 | 0.69 / 2.61 | 576 |
+| Body word text | 2.01 / 2.92 | 811,584 | 0.54 / 0.75 | 576 |
+| Title trigram Bloom | 5.55 / 7.51 | 811,584 | 0.68 / 0.89 | 576 |
+
+The word-token `text` plan for `%needleone%` shows an index-generated LIKE filter despite retaining 100/123 granules. This release can evaluate substring patterns by scanning the inverted dictionary. On this corpus, the word-token dictionary contains ID tokens, and the index path took about 23 ms versus about 5 ms for the baseline. The plan identifies the access path. The benchmark did not isolate dictionary traversal as the sole cause.
+
+Close p50 results are descriptive. This run does not establish statistical significance or equivalence. Individual calls within one round are not independent experimental replicates.
+
+### Native Phrase Search and the Cost of Positions
+
+For older results that explicitly check token adjacency in the body, use the corresponding table above. Those timings do not describe the position-enabled query.
+Run the same SQL `hasPhrase(body, ...)` in all three groups: no secondary index, `text` without positions, and `text` with experimental `support_phrase_search=1`. The position-enabled plan generates an index filter for `hasPhrase`.
+
+| Phrase | Matches | No secondary index p50 / p95 (ms) | Text without positions | Text with positions |
+|---|---:|---:|---:|---:|
+| `amethyst query planner` | 100 | 50.25 / 60.05 | 7.16 / 8.07 | 2.88 / 4.09 |
+| `query planner` | 210,100 | 51.65 / 55.49 | 52.71 / 104.32 | 2.94 / 4.00 |
+
+Median creation time and physical size for this phrase control:
+
+| Index | Build (ms) | Bytes |
+|---|---:|---:|
+| `text` | 424.79 | 705,190 |
+| `text(support_phrase_search = 1)` | 658.94 | 20,966,412 |
+
+```sh
+for layout in ordered clustered; do
+  python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity placement \
+    --layout "$layout" --output "search-results/clickhouse-placement/$layout" || break
+done
+
+python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity phrase \
+  --output search-results/clickhouse-native-phrase
+```
+
+[Sensitivity results](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [Build costs](../../clickhouse-search/data/26.11.11.13/sensitivity-build-costs.csv) · [Raw runs](../../clickhouse-search/data/26.11.11.13/sensitivity-runs.zip)
+
+**Limits.** Index byte counts describe this highly repetitive corpus. A different per-granule vocabulary changes Bloom occupancy and compression, and also changes the text index dictionary and postings. The follow-up measures build and batch-insert costs on English Wikipedia and reports uncertainty from paired title-query rounds. The cache protocol requests guest file-cache eviction. [Follow-up methodology and results](wikipedia-follow-up.md)
+
 ### Index Selection
 
-- **Body token search:** start with native word `text` for frequent term filters. In this corpus, build time was about the same as `tokenbf_v1`, and word `text` used more disk space. Measure phrase verification and ranking independently.
-- **Title patterns:** match the tokenizer to the predicate. Word `text` sped up the anchored `postgresrare%` query, but the same index was much slower for `%needleone%`. Trigram `text` brought little p50 improvement over an unindexed scan for that substring at this layout, and its index was much larger than n-gram Bloom. Measure short or broad inputs before adding an index.
+- **Body token search:** start with native word `text` for frequent term filters. In this corpus, build time was about the same as `tokenbf_v1`, and word `text` used more disk space. For frequent adjacent phrases, test the position-enabled index with `hasPhrase`. On English Wikipedia the common phrase fell from 175.36 ms to 0.70 ms, while a 1,000-article insert rose from 72.35 ms to 170.93 ms. Measure ranking separately. [Real-corpus measurements](wikipedia-follow-up.md)
+- **Title patterns:** match the tokenizer to the predicate. The anchored `postgresrare%` query showed a small p50 decrease with word `text` in this setup. The same index was much slower for `%needleone%`. Trigram `text` brought little p50 improvement over an unindexed scan for that substring at this layout, and its index was much larger than n-gram Bloom. In 12 paired rounds, the trigram `text` to n-gram Bloom p50 ratio was 0.845 for this prefix and 0.929 for this substring. Include index size and match distribution when selecting an index. [Paired comparison](wikipedia-follow-up.md)
 - **SKU equality:** start with `bloom_filter` for low build cost and size. Word `text` reads fewer rows and can help a tight point-lookup latency target. In this run it took 512.74 ms to build versus 86.30 ms for Bloom.
 - **Time windows:** use `minmax` when physical ordering correlates with the timestamp. The one-minute query read 8,192 rows versus one million in the baseline.
 
 The paired [version comparison](../../clickhouse-search/data/26.11.11.13/version-comparison.csv) verifies equal result counts for 274 overlapping groups. It reports server-side latency and rows read for each version on the same corpus. A change in latency can reflect engine-wide changes as well as the index implementation.
 
 [Five sizes and granularity sensitivity](../../clickhouse-search/data/26.11.11.13/query-comparison.csv) · [Build-cost CSV](../../clickhouse-search/data/26.11.11.13/build-costs.csv) · [Raw samples, plans, and metadata](../../clickhouse-search/data/26.11.11.13/benchmark-runs.zip)
+
+[Wikipedia follow-up with representative text and write costs](wikipedia-follow-up.md).

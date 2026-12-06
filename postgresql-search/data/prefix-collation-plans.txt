@@ -1,0 +1,52 @@
+PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+en-US-x-icu|i|t
+BEGIN
+CREATE TABLE
+INSERT 0 100000
+ANALYZE
+C collation, ordinary B-tree
+CREATE INDEX
+                                                   QUERY PLAN
+----------------------------------------------------------------------------------------------------------------
+ Index Scan using prefix_c_btree on prefix_probe  (cost=0.42..8.44 rows=10 width=8) (actual rows=10.00 loops=1)
+   Index Cond: ((title_c >= 'postgresrare'::text) AND (title_c < 'postgresrarf'::text))
+   Filter: (title_c ~~ 'postgresrare%'::text)
+   Index Searches: 1
+   Buffers: local hit=13
+ Planning:
+   Buffers: shared hit=35, local hit=5 read=4
+ Planning Time: 0.109 ms
+ Execution Time: 0.016 ms
+(9 rows)
+
+Deterministic en-US ICU collation, ordinary B-tree
+CREATE INDEX
+                                         QUERY PLAN
+--------------------------------------------------------------------------------------------
+ Seq Scan on prefix_probe  (cost=0.00..2185.00 rows=10 width=8) (actual rows=10.00 loops=1)
+   Filter: (title_icu ~~ 'postgresrare%'::text)
+   Rows Removed by Filter: 99990
+   Buffers: local hit=935
+ Planning:
+   Buffers: shared hit=7, local read=1
+ Planning Time: 0.065 ms
+ Execution Time: 3.071 ms
+(8 rows)
+
+Deterministic en-US ICU collation, text_pattern_ops
+DROP INDEX
+CREATE INDEX
+                                                     QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------
+ Index Scan using prefix_icu_pattern on prefix_probe  (cost=0.42..8.44 rows=10 width=8) (actual rows=10.00 loops=1)
+   Index Cond: ((title_icu ~>=~ 'postgresrare'::text) AND (title_icu ~<~ 'postgresrarf'::text))
+   Filter: (title_icu ~~ 'postgresrare%'::text)
+   Index Searches: 1
+   Buffers: local hit=10 read=3
+ Planning:
+   Buffers: shared hit=44 read=1, local read=1
+ Planning Time: 0.115 ms
+ Execution Time: 0.020 ms
+(9 rows)
+
+ROLLBACK

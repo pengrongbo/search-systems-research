@@ -1,0 +1,17 @@
+profile,rows_loaded,granularity,workload,parameter,index,matches,samples,p50_ms,p95_ms,baseline_p50_ms,read_rows_median,read_bytes_median
+placement-ordered,1000000,8192,substring,needleone,none,100,60,5.069,6.867,5.069,1000000.0,5557772.0
+placement-ordered,1000000,8192,substring,needleone,title_ngram,100,60,5.555,7.509,5.069,811584.0,5146508.0
+placement-ordered,1000000,8192,whole_token,amethyst,body_full_text,100,60,2.0125,2.917,14.3995,811584.0,7304256.0
+placement-ordered,1000000,8192,whole_token,amethyst,body_tokenbf,100,60,13.1195,15.77,14.3995,811584.0,245285390.0
+placement-ordered,1000000,8192,whole_token,amethyst,none,100,60,14.3995,41.586,14.3995,1000000.0,301267232.0
+placement-clustered,1000000,8192,substring,needleone,none,100,60,3.4415,4.613,3.4415,1000000.0,1024460.0
+placement-clustered,1000000,8192,substring,needleone,title_ngram,100,60,0.678,0.885,3.4415,576.0,8652.0
+placement-clustered,1000000,8192,whole_token,amethyst,body_full_text,100,60,0.5355000000000001,0.753,11.955,576.0,5184.0
+placement-clustered,1000000,8192,whole_token,amethyst,body_tokenbf,100,60,0.6915,2.61,11.955,576.0,151974.0
+placement-clustered,1000000,8192,whole_token,amethyst,none,100,60,11.955,12.345,11.955,1000000.0,297126432.0
+native-phrase,1000000,8192,native_phrase,amethyst query planner,body_full_text,100,60,7.16,8.07,50.25,811584.0,161212962.0
+native-phrase,1000000,8192,native_phrase,amethyst query planner,body_text_positions,100,60,2.8785,4.093,50.25,811584.0,7304256.0
+native-phrase,1000000,8192,native_phrase,amethyst query planner,none,100,60,50.25,60.048,50.25,1000000.0,301267232.0
+native-phrase,1000000,8192,native_phrase,query planner,body_full_text,210100,60,52.711,104.323,51.6525,1000000.0,306121824.0
+native-phrase,1000000,8192,native_phrase,query planner,body_text_positions,210100,60,2.9385000000000003,4.0,51.6525,1000000.0,9000000.0
+native-phrase,1000000,8192,native_phrase,query planner,none,210100,60,51.6525,55.495,51.6525,1000000.0,305121824.0

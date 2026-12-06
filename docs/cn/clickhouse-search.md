@@ -22,6 +22,8 @@ python3 clickhouse-search/bench.py --version 26.11.11.13 --rows 1000000 \
   --output search-results/clickhouse-26.11/1000000-g1024
 ```
 
+容器配额为 2 CPU、4 GiB 内存，查询设置 `max_threads=2`。每张实验表合并为一个活动 part，granule 按固定行数切分，关闭按字节自适应。
+
 ## 索引与查询示例
 
 基线没有二级跳数索引，保留 MergeTree 按 ID 建立的稀疏主索引。每次只建立一个候选，`MATERIALIZE INDEX` 为现有数据建索引。测试下一个候选前移除当前索引。已弃用的词元和 n-gram Bloom 索引在这里用于升级对照。 [ClickHouse 原生全文索引与 Bloom 对照](https://clickhouse.com/blog/clickhouse-full-text-search-object-storage)
@@ -65,7 +67,7 @@ WHERE created_at >= toDateTime('2020-01-01 00:00:00', 'UTC')
   AND created_at < toDateTime('2020-01-01 00:01:00', 'UTC');
 ```
 
-正文短语查询沿用旧实验的显式相邻校验，两个版本可以用相同 SQL 比较。原生短语运算符、词干提取和相关性排序不在本次计时矩阵内。
+主表的正文短语查询沿用旧实验的显式相邻校验，以保持跨版本 SQL 一致。下方另测原生 `hasPhrase` 和位置索引；词干处理与排名未计时。
 
 ## 词法全文搜索与相关性排序
 
@@ -192,13 +194,76 @@ done
 | `created_at TYPE minmax` | 53.43 | 1,322 |
 
 
+### 规模、分布与 granule 粒度的敏感性
+
+原布局每隔 10,000 个 ID 有一条罕见命中。每个 granule 8,192 行时，100 条命中落在 123 个 granule 中的 100 个，留给索引的跳读空间本身就小。下面分别控制 granule 大小和物理分布。
+
+| 行数 | 罕见词 Bloom p50（ms） | 罕见词原生 text p50（ms） |
+|---:|---:|---:|
+| 10,000 | 0.53 | 0.50 |
+| 200,000 | 4.87 | 1.03 |
+| 500,000 | 7.68 | 1.53 |
+| 800,000 | 10.39 | 2.04 |
+| 1,000,000 | 11.90 | 2.90 |
+
+| 查询和索引 | 8,192 粒度 p50 / p95（ms） | 读取行数 | 1,024 粒度 p50 / p95（ms） | 读取行数 |
+|---|---:|---:|---:|---:|
+| 正文罕见词 · 词元 Bloom | 11.90 / 13.63 | 811,584 | 4.65 / 8.82 | 101,952 |
+| 正文罕见词 · 词元 text | 2.90 / 3.16 | 811,584 | 1.84 / 2.99 | 101,952 |
+| 标题罕见子串 · 三元组 Bloom | 4.95 / 8.53 | 811,584 | 4.00 / 6.21 | 101,952 |
+
+成簇实验继续使用相同的行、相同命中集合和 8,192 行 granule，有序组按 ID，成簇组先按罕见词是否存在排序，再按 ID 排序。这份语料中罕见标题子串和正文词恰好命中相同的 100 行，因此两类命中都被移到末尾一个未填满的 granule。该布局是特意构造的有利条件。排序也会改变压缩，读取行数更能直接解释跳读差异。
+
+| 查询和索引 | 均匀分布 p50 / p95（ms） | 读取行数 | 成簇分布 p50 / p95（ms） | 读取行数 |
+|---|---:|---:|---:|---:|
+| 正文罕见词 · 词元 Bloom | 13.12 / 15.77 | 811,584 | 0.69 / 2.61 | 576 |
+| 正文罕见词 · 词元 text | 2.01 / 2.92 | 811,584 | 0.54 / 0.75 | 576 |
+| 标题罕见子串 · 三元组 Bloom | 5.55 / 7.51 | 811,584 | 0.68 / 0.89 | 576 |
+
+词元 `text` 查 `%needleone%` 的计划生成了索引 LIKE 过滤器，同时保留 100/123 个 granule。新版可通过扫倒排词典求值子串模式，而本语料每个标题还含 ID 词元。该路径约 23 ms，零二级索引约 5 ms。计划能确认访问路径，本实验没有把词典遍历单独计时，不能认定它是唯一原因。
+
+接近的 p50 只作为描述性结果。三轮内连续采样有相关性，这里没有检验显著性或等效性。
+
+### 原生短语与位置索引成本
+
+上方沿用旧版 SQL 的短语耗时仍对应回正文检查相邻词元的写法。下面的数字专门衡量原生短语和位置索引。
+三组使用相同 SQL `hasPhrase(body, ...)`，比较无二级索引、无位置的 `text` 和开启实验性 `support_phrase_search=1` 的 `text`。带位置组的计划显示用索引生成的 `hasPhrase` 过滤器。
+
+| 短语 | 命中行数 | 无二级索引 p50 / p95（ms） | text 无位置 | text 带位置 |
+|---|---:|---:|---:|---:|
+| `amethyst query planner` | 100 | 50.25 / 60.05 | 7.16 / 8.07 | 2.88 / 4.09 |
+| `query planner` | 210,100 | 51.65 / 55.49 | 52.71 / 104.32 | 2.94 / 4.00 |
+
+原生短语实验的三次建索引耗时与成品大小中位数：
+
+| 索引 | 建索引（ms） | 成品字节 |
+|---|---:|---:|
+| `text` | 424.79 | 705,190 |
+| `text(support_phrase_search = 1)` | 658.94 | 20,966,412 |
+
+```sh
+for layout in ordered clustered; do
+  python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity placement \
+    --layout "$layout" --output "search-results/clickhouse-placement/$layout" || break
+done
+
+python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity phrase \
+  --output search-results/clickhouse-native-phrase
+```
+
+[敏感性结果 CSV](../../clickhouse-search/data/26.11.11.13/sensitivity-comparison.csv) · [建索引成本](../../clickhouse-search/data/26.11.11.13/sensitivity-build-costs.csv) · [原始采样及计划](../../clickhouse-search/data/26.11.11.13/sensitivity-runs.zip)
+
+**适用边界。** 索引大小反映这份高度重复的语料。换词表会改变每个 granule 的 Bloom 占用率和压缩率，也会改变 `text` 的词典和倒排列表。补测用英文维基百科测量构建和批量插入成本，并报告标题查询配对轮次的区间。缓存对照采用数据库重启和来宾系统文件页缓存回收请求。 [补测方法与结果](wikipedia-follow-up.md)
+
 ### 选型结论
 
-- **正文词元搜索。** 高频使用词元过滤时，先测原生词元 `text`。本语料上它与 `tokenbf_v1` 建索引耗时相近，但占空间更多。短语验证和相关性排序要分别测。
-- **标题模式。** 根据查询选分词器。词元 `text` 加速了固定前缀 `postgresrare%`，但同一个索引查 `%needleone%` 反而慢得多。在本次布局里，三元组 `text` 对该子串的 p50 与无二级索引接近，成品体积明显大于 n-gram Bloom。短输入或高命中率模式先测收益。
+- **正文词元搜索。** 高频使用词元过滤时，先测原生词元 `text`。本语料上它与 `tokenbf_v1` 建索引耗时相近，但占空间更多。相邻短语频繁时，用 `hasPhrase` 比较带位置的索引。英文维基的常见短语从 175.36 ms 降到 0.70 ms，每千篇插入从 72.35 ms 增到 170.93 ms。相关性排序应单独测。 [真实语料对照](wikipedia-follow-up.md)
+- **标题模式。** 根据查询选分词器。固定前缀 `postgresrare%` 的词元 `text` 组 p50 略低，现有轮次不足以把这点差距推广成选型结论。同一个索引查 `%needleone%` 则慢得多。在本次布局里，三元组 `text` 对该子串的 p50 与无二级索引接近，成品体积明显大于 n-gram Bloom。12 轮配对补测中，三元组 `text` 相对 n-gram Bloom 的 p50 比值在这个前缀为 0.845，子串为 0.929。选型时还要看体积和生产查询的命中分布。 [配对对照](wikipedia-follow-up.md)
 - **SKU 等值。** 建索引时间和空间优先时，先用普通 `bloom_filter`。词元 `text` 读取行数更少，有严格点查延迟要求时可评估是否值得。两者建索引分别为 86.30 ms 和 512.74 ms。
 - **时间范围。** 物理顺序与时间相关时用 `minmax`。一分钟窗口实际读取 8,192 行，对照组读取 100 万行。
 
 [跨版本对照](../../clickhouse-search/data/26.11.11.13/version-comparison.csv)核对了 274 个重叠组合的命中数。延迟来自各版本在同一语料上的实际执行，版本间差异也可能来自查询引擎的其他变化。
 
 [五档及粒度对照 CSV](../../clickhouse-search/data/26.11.11.13/query-comparison.csv) · [建索引成本 CSV](../../clickhouse-search/data/26.11.11.13/build-costs.csv) · [原始采样、计划和元数据](../../clickhouse-search/data/26.11.11.13/benchmark-runs.zip)
+
+[英文维基百科语料与写入成本补测](wikipedia-follow-up.md)。

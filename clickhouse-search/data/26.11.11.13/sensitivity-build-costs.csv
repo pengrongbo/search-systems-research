@@ -1,0 +1,9 @@
+profile,index,median_build_ms,min_build_ms,max_build_ms,median_index_bytes
+placement-ordered,title_ngram,181.743,179.982,187.077,121359
+placement-ordered,body_tokenbf,432.562,412.736,537.113,27186
+placement-ordered,body_full_text,434.636,415.735,436.7,705190
+placement-clustered,title_ngram,184.794,178.335,191.972,114738
+placement-clustered,body_tokenbf,414.669,411.139,415.723,24564
+placement-clustered,body_full_text,416.635,414.123,423.474,705031
+native-phrase,body_full_text,424.785,413.813,451.934,705190
+native-phrase,body_text_positions,658.943,615.621,663.791,20966412
