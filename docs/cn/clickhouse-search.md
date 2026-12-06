@@ -205,7 +205,7 @@ done
 | `quartz` | `id` | 16.09 | 17.27 | 2.68 |
 | `quartz` | `id, body` | 18.17 | 18.55 | 10.94 |
 
-返回正文后，两条查询中词元 `text` 的优势都缩小。查 `amethyst` 时，词元 `text` 的 p50 从 2.06 ms 增至 11.44 ms，报告的读取量从 7.30 MB 增至 161.21 MB。查 `quartz` 并返回正文时，词元 `text` 仍有收益，p50 为 10.94 ms，无二级索引为 18.17 ms。选型时应采用应用实际请求的列。 [汇总 CSV](../../clickhouse-search/data/26.11.11.13/body-projection.csv) · [原始采样和计划](../../clickhouse-search/data/26.11.11.13/body-projection-runs.zip)
+返回正文后，两条查询中词元 `text` 的优势都缩小。查 `amethyst` 时，词元 `text` 的 p50 从 2.06 ms 增至 11.44 ms，报告的读取量从 7.30 MB 增至 161.21 MB。这组沿用按 ID 排序、命中分散的合成布局，投影正文前后都记录读取 811,584 行。成簇对照只返回 ID，返回正文时能减少多少读取尚未实测。查 `quartz` 并返回正文时，词元 `text` 仍有收益，p50 为 10.94 ms，无二级索引为 18.17 ms。选型时应采用应用实际请求的列。 [汇总 CSV](../../clickhouse-search/data/26.11.11.13/body-projection.csv) · [原始采样和计划](../../clickhouse-search/data/26.11.11.13/body-projection-runs.zip)
 
 ```sh
 python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity body --output search-results/ch-body-projection

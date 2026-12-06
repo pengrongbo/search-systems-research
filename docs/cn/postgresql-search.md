@@ -67,7 +67,7 @@ done
 | 第一个 UTC 分钟，59 行 | 68.436 | 0.009 | BRIN 0.162 | 窄范围优先 B-tree；大表物理顺序与时间相关时可评估更小的 BRIN |
 | 最新 20 条 | 90.585 | 0.006 | — | 用时间 B-tree 倒序扫描 |
 
-常见短语的选型还要看正文和回表成本。合成语料的 `query planner` 命中约 21%，GIN 为 193.15 ms，零索引为 116.17 ms。英文维基的 `united states` 同样命中约 21%，GIN 为 24.09 ms，零索引为 51.77 ms。英文长正文短语查询频繁时，从 GIN 开始，同时保留顺序扫描对照。每千篇插入的 p50 为零索引 430 ms、GiST 455 ms、GIN 681 ms。若建索引时间和体积是主要约束，可对照 GiST，但也要核对查询计划和复查成本。需要相关性 Top K 时，单独测完整排序查询。 [真实语料读写对照](wikipedia-follow-up.md)
+短语选型先看位图索引给出的候选行占比、回表访问的堆页数、位置复查，以及读取全文向量的成本。合成组的 GIN 候选占全表约 41%，最终命中约 21%。正文长度和向量存储方式都可能影响成本，两份语料的对照没有单独测量文档长度或 TOAST 的影响。合成语料的 `query planner` 命中约 21%，GIN 为 193.15 ms，零索引为 116.17 ms。英文维基的 `united states` 同样命中约 21%，GIN 为 24.09 ms，零索引为 51.77 ms。英文长正文短语查询频繁时，从 GIN 开始，同时保留顺序扫描对照。每千篇插入的 p50 为零索引 430 ms、GiST 455 ms、GIN 681 ms。若建索引时间和体积是主要约束，可对照 GiST，但也要核对查询计划和复查成本。需要相关性 Top K 时，单独测完整排序查询。 [真实语料读写对照](wikipedia-follow-up.md)
 
 ### 完整编号查找：B-tree 或 Hash
 
@@ -174,7 +174,7 @@ LIMIT 20;
 | `quartz` Top 20 | 4 | 101.32 | 157.64 | 12,029 | 132,570 |
 | `quartz` Top 20 | 64 | 100.88 | 141.98 | 0 | 0 |
 
-调到 64 MiB 后，两条 GIN 查询的有损位图页都降为 0。常见短语仍要按位置排除 200,000 个词级候选，两条 GIN 查询在这份合成语料上仍慢于顺序扫描。64 MiB 是这次单客户端测试的敏感性设定。 [汇总 CSV](../../postgresql-search/data/work-mem-control.csv) · [采样、计划和环境配置](../../postgresql-search/data/work-mem-control-runs.zip)
+调到 64 MiB 后，两条 GIN 查询的有损位图页都降为 0。常见短语仍要按位置排除 200,000 个词级候选，两条 GIN 查询在这份合成语料上仍慢于顺序扫描。在 64 MiB 的 `quartz` Top 20 归档计划中，两组的 `Gather Merge` 在三轮均实际启动了两个 worker。零索引使用并行顺序扫描，GIN 使用位图索引扫描和并行位图堆扫描。三轮末次计划中，GIN 的 `Shared Read Blocks` 都高于零索引组。这些计划显示两组的访问路径和缓冲区读量有差异，尚无法分解约 41 ms 的延迟差。64 MiB 是这次单客户端测试的敏感性设定。 [汇总 CSV](../../postgresql-search/data/work-mem-control.csv) · [采样、计划和环境配置](../../postgresql-search/data/work-mem-control-runs.zip)
 
 ```sh
 python3 postgresql-search/bench.py --rows 1000000 --work-mem-control --output search-results/pg-work-mem

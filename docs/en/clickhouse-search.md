@@ -205,7 +205,7 @@ On the same one-million-row synthetic corpus, each query keeps the same `hasToke
 | `quartz` | `id` | 16.09 | 17.27 | 2.68 |
 | `quartz` | `id, body` | 18.17 | 18.55 | 10.94 |
 
-Requesting the body reduced the advantage of word `text` for both terms. For `amethyst`, its p50 rose from 2.06 to 11.44 ms and reported bytes read rose from 7.30 MB to 161.21 MB. For `quartz`, the index still helped, with p50 of 10.94 ms versus 18.17 ms without a secondary index. Use the projection your application actually sends. [Summary CSV](../../clickhouse-search/data/26.11.11.13/body-projection.csv) · [Raw samples and plans](../../clickhouse-search/data/26.11.11.13/body-projection-runs.zip)
+Requesting the body reduced the advantage of word `text` for both terms. For `amethyst`, its p50 rose from 2.06 to 11.44 ms and reported bytes read rose from 7.30 MB to 161.21 MB. This experiment used the ID-ordered synthetic layout with scattered matches. Both projections reported 811,584 rows read. The clustered experiment returned IDs only, so the effect of clustering when returning the body remains unmeasured. For `quartz`, the index still helped, with p50 of 10.94 ms versus 18.17 ms without a secondary index. Use the projection your application actually sends. [Summary CSV](../../clickhouse-search/data/26.11.11.13/body-projection.csv) · [Raw samples and plans](../../clickhouse-search/data/26.11.11.13/body-projection-runs.zip)
 
 ```sh
 python3 clickhouse-search/bench.py --rows 1000000 --text-sensitivity body --output search-results/ch-body-projection
